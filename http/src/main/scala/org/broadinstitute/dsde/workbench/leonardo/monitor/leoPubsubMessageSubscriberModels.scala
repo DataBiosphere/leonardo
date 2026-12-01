@@ -150,13 +150,6 @@ object LeoPubsubMessageType extends Enum[LeoPubsubMessageType] {
     val asString = "deleteApp"
   }
 
-  final case object StopApp extends LeoPubsubMessageType {
-    val asString = "stopApp"
-  }
-  final case object StartApp extends LeoPubsubMessageType {
-    val asString = "startApp"
-  }
-
 }
 
 sealed trait LeoPubsubMessage {
@@ -267,16 +260,6 @@ object LeoPubsubMessage {
                                     traceId: Option[TraceId]
   ) extends LeoPubsubMessage {
     val messageType: LeoPubsubMessageType = LeoPubsubMessageType.DeleteApp
-  }
-
-  final case class StopAppMessage(appId: AppId, appName: AppName, project: GoogleProject, traceId: Option[TraceId])
-      extends LeoPubsubMessage {
-    val messageType: LeoPubsubMessageType = LeoPubsubMessageType.StopApp
-  }
-
-  final case class StartAppMessage(appId: AppId, appName: AppName, project: GoogleProject, traceId: Option[TraceId])
-      extends LeoPubsubMessage {
-    val messageType: LeoPubsubMessageType = LeoPubsubMessageType.StartApp
   }
 
   final case class DeleteRuntimeMessage(runtimeId: Long,
@@ -477,12 +460,6 @@ object LeoPubsubCodec {
   implicit val deleteAppDecoder: Decoder[DeleteAppMessage] =
     Decoder.forProduct5("appId", "appName", "project", "diskId", "traceId")(DeleteAppMessage.apply)
 
-  implicit val stopAppDecoder: Decoder[StopAppMessage] =
-    Decoder.forProduct4("appId", "appName", "project", "traceId")(StopAppMessage.apply)
-
-  implicit val startAppDecoder: Decoder[StartAppMessage] =
-    Decoder.forProduct4("appId", "appName", "project", "traceId")(StartAppMessage.apply)
-
   implicit val leoPubsubMessageTypeDecoder: Decoder[LeoPubsubMessageType] = Decoder.decodeString.emap { x =>
     Either.catchNonFatal(LeoPubsubMessageType.withName(x)).leftMap(_.getMessage)
   }
@@ -501,8 +478,6 @@ object LeoPubsubCodec {
         case LeoPubsubMessageType.UpdateRuntime => message.as[UpdateRuntimeMessage]
         case LeoPubsubMessageType.CreateApp     => message.as[CreateAppMessage]
         case LeoPubsubMessageType.DeleteApp     => message.as[DeleteAppMessage]
-        case LeoPubsubMessageType.StopApp       => message.as[StopAppMessage]
-        case LeoPubsubMessageType.StartApp      => message.as[StartAppMessage]
 
       }
     } yield value
@@ -810,16 +785,6 @@ object LeoPubsubCodec {
       (x.messageType, x.appId, x.appName, x.project, x.diskId, x.traceId)
     )
 
-  implicit val stopAppMessageEncoder: Encoder[StopAppMessage] =
-    Encoder.forProduct5("messageType", "appId", "appName", "project", "traceId")(x =>
-      (x.messageType, x.appId, x.appName, x.project, x.traceId)
-    )
-
-  implicit val startAppMessageEncoder: Encoder[StartAppMessage] =
-    Encoder.forProduct5("messageType", "appId", "appName", "project", "traceId")(x =>
-      (x.messageType, x.appId, x.appName, x.project, x.traceId)
-    )
-
   implicit val leoPubsubMessageEncoder: Encoder[LeoPubsubMessage] = Encoder.instance {
     case m: CreateDiskMessage    => m.asJson
     case m: UpdateDiskMessage    => m.asJson
@@ -831,8 +796,6 @@ object LeoPubsubCodec {
     case m: UpdateRuntimeMessage => m.asJson
     case m: CreateAppMessage     => m.asJson
     case m: DeleteAppMessage     => m.asJson
-    case m: StopAppMessage       => m.asJson
-    case m: StartAppMessage      => m.asJson
   }
 }
 

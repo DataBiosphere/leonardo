@@ -5,7 +5,6 @@ import _root_.pureconfig.generic.auto._
 import org.broadinstitute.dsde.workbench.leonardo.ConfigImplicits._
 import org.broadinstitute.dsde.workbench.leonardo.config._
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoMetricsMonitorConfig
-import org.broadinstitute.dsde.workbench.leonardo.util.TerraAppSetupChartConfig
 import org.http4s.Uri
 import pureconfig.ConfigSource
 
@@ -28,7 +27,6 @@ final case class TdrConfig(url: String)
 // Note: pureconfig supports reading kebab case into camel case in code by default
 // More docs see https://pureconfig.github.io/docs/index.html
 final case class AppConfig(
-  terraAppSetupChart: TerraAppSetupChartConfig,
   persistentDisk: PersistentDiskConfig,
   oidc: OidcAuthConfig,
   drs: DrsConfig,

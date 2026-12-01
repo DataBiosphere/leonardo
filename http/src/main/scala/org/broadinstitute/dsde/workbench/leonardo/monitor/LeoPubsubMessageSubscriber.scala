@@ -17,7 +17,6 @@ import org.broadinstitute.dsde.workbench.google2.{
   streamUntilDoneOrTimeout,
   DiskName,
   GoogleDiskService,
-  GoogleStorageService,
   MachineTypeName,
   ZoneName
 }
@@ -97,10 +96,6 @@ class LeoPubsubMessageSubscriber[F[_]](
           handleCreateAppMessage(msg)
         case msg: DeleteAppMessage =>
           handleDeleteAppMessage(msg)
-        case msg: StopAppMessage =>
-          handleStopAppMessage(msg)
-        case msg: StartAppMessage =>
-          handleStartAppMessage(msg)
 
       }
     } yield resp
@@ -942,38 +937,6 @@ class LeoPubsubMessageSubscriber[F[_]](
         } yield d
       }
 
-      // The "create app" flow potentially does a number of things:
-      //  1. creates a Kubernetes cluster if it doesn't exist
-      //  2. creates a nodepool within the cluster if it doesn't exist
-      //  3. creates a disk if it doesn't exist
-      //  4. creates an app
-      //
-      // Numbers 1-3 are all Google calls; (4) is a helm call. If (1) is needed, we will do the
-      // _initial_ GKE call synchronous to the pubsub processing so we can nack the message on
-      // errors and retry. All other operations plus monitoring will be asynchronous to the message
-      // handler.
-      createClusterOrNodepoolOp = msg.clusterNodepoolAction match {
-        case Some(ClusterNodepoolAction.CreateClusterAndNodepool(clusterId, defaultNodepoolId, nodepoolId)) =>
-          createClusterAndNodepools(msg, clusterId, autopilotEnabled = false, List(defaultNodepoolId, nodepoolId))
-        case Some(ClusterNodepoolAction.CreateCluster(clusterId)) =>
-          createClusterAndNodepools(msg, clusterId, autopilotEnabled = true, List.empty)
-        case Some(ClusterNodepoolAction.CreateNodepool(nodepoolId)) =>
-          // create nodepool asynchronously
-          getGkeAlgFromRegistry()
-            .createAndPollNodepool(CreateNodepoolParams(nodepoolId, msg.project))
-            .adaptError { case e =>
-              PubsubKubernetesError(
-                AppError(messageOf(e), ctx.now, ErrorAction.CreateApp, ErrorSource.Nodepool, None, Some(ctx.traceId)),
-                Some(msg.appId),
-                false,
-                Some(nodepoolId),
-                None,
-                None
-              )
-            }
-        case None => F.unit
-      }
-
       // create disk asynchronously
       createDiskOp = disk
         .traverse(d =>
@@ -1017,18 +980,13 @@ class LeoPubsubMessageSubscriber[F[_]](
           } yield res
         } else F.unit
 
-      // Galaxy uses VM-based deployment: no GKE cluster or nodepool is created.
-      // The VM is launched inside createAndPollApp instead.
-      effectiveClusterOrNodepoolOp =
-        if (msg.appType == AppType.Galaxy) F.unit else createClusterOrNodepoolOp
-
       // build asynchronous task
       task = for {
-        // parallelize disk creation and cluster/nodepool monitoring
-        _ <- List(createDiskOp, createSecondDiskOp, effectiveClusterOrNodepoolOp).parSequence_
+        // parallelize disk creation
+        _ <- List(createDiskOp, createSecondDiskOp).parSequence_
 
         // create and monitor app
-        _ <- getGkeAlgFromRegistry()
+        _ <- getGalaxyVmAlgFromRegistry()
           .createAndPollApp(
             CreateAppParams(msg.appId, msg.project, msg.appName, msg.machineType, msg.bucketNameToMount, restore)
           )
@@ -1060,55 +1018,6 @@ class LeoPubsubMessageSubscriber[F[_]](
         )
       )
     } yield ()
-
-  private def createClusterAndNodepools(msg: CreateAppMessage,
-                                        clusterId: KubernetesClusterLeoId,
-                                        autopilotEnabled: Boolean,
-                                        nodepoolLeoIds: List[NodepoolLeoId]
-  )(implicit
-    ev: Ask[F, AppContext]
-  ) = for {
-    ctx <- ev.ask
-    // initial the createCluster call synchronously
-    createClusterResultOpt <- getGkeAlgFromRegistry()
-      .createCluster(
-        CreateClusterParams(clusterId, msg.project, nodepoolLeoIds, msg.enableIntraNodeVisibility, autopilotEnabled)
-      )
-      .onError { case _ => cleanUpAfterCreateClusterError(clusterId, msg.project) }
-      .adaptError { case e =>
-        PubsubKubernetesError(
-          AppError(messageOf(e), ctx.now, ErrorAction.CreateApp, ErrorSource.Cluster, None, Some(ctx.traceId)),
-          Some(msg.appId),
-          false,
-          // We leave cluster id and default nodepool id as none here because we want the status to stay as DELETED and not transition to ERROR.
-          // The app will have the error so the user can see it, delete their app, and try again
-          None,
-          None,
-          None
-        )
-      }
-
-    _ <- F.sleep(
-      config.gkeClusterCreationPollingInitialDelay
-    ) // Creating GKE cluster takes a while, so there's no point polling right away
-    // monitor cluster creation asynchronously
-    monitorOp <- createClusterResultOpt.traverse_(createClusterResult =>
-      getGkeAlgFromRegistry()
-        .pollCluster(PollClusterParams(clusterId, msg.project, createClusterResult))
-        .adaptError { case e =>
-          PubsubKubernetesError(
-            AppError(messageOf(e), ctx.now, ErrorAction.CreateApp, ErrorSource.Cluster, None, Some(ctx.traceId)),
-            Some(msg.appId),
-            false,
-            // We leave cluster id and default nodepool id as none here because we want the status to stay as DELETED and not transition to ERROR.
-            // The app will have the error so the user can see it, delete their app, and try again
-            None,
-            None,
-            None
-          )
-        }
-    )
-  } yield monitorOp
 
   private[monitor] def handleDeleteAppMessage(msg: DeleteAppMessage)(implicit
     ev: Ask[F, AppContext]
@@ -1169,7 +1078,7 @@ class LeoPubsubMessageSubscriber[F[_]](
             // Option(ts) converts null (disk never attached) to None, which skips the detach wait below.
             .map(_.flatMap(d => Option(d.getLastDetachTimestamp)))
         }
-        _ <- getGkeAlgFromRegistry()
+        _ <- getGalaxyVmAlgFromRegistry()
           .deleteAndPollApp(DeleteAppParams(msg.appId, msg.project, msg.appName, errorAfterDelete))
           .adaptError { case e =>
             PubsubKubernetesError(
@@ -1260,32 +1169,7 @@ class LeoPubsubMessageSubscriber[F[_]](
                   }
               else F.unit
 
-            // Cleans up staging bucket. Right now, only ALLOWED app uses staging bucket
-            deleteStagingBucket = for {
-              disk <- persistentDiskQuery.getById(diskId).transaction
-              CloudContext.Gcp(project) = dbApp.cluster.cloudContext
-              _ <- getGoogleStorageServiceFromRegistry()
-                .deleteBucket(project,
-                              GKEAlgebra.buildAppStagingBucketName(disk.get.name),
-                              true,
-                              traceId = Some(ctx.traceId)
-                ) // using .get here should be ok because given a diskId, there will definitely be a disk record in DB
-                .compile
-                .lastOrError
-                .void
-                .handleErrorWith {
-                  case e: com.google.cloud.storage.StorageException if e.getCode == 404 =>
-                    logger.info(ctx.loggingCtx, e)(
-                      "Fail to clean up staging bucket because it doesn't exist"
-                    )
-                  case e =>
-                    logger.error(ctx.loggingCtx, e)(
-                      "Fail to clean up staging bucket"
-                    )
-                }
-            } yield ()
-
-            _ <- List(deleteDataDisk, deletePostgresDisk, deleteStagingBucket).parSequence_
+            _ <- List(deleteDataDisk, deletePostgresDisk).parSequence_
           } yield ()
         }
         _ <-
@@ -1335,23 +1219,6 @@ class LeoPubsubMessageSubscriber[F[_]](
     x.originalDetachTimestampOpt.isEmpty ||
       x.disk.flatMap(d => Option(d.getLastDetachTimestamp)) != x.originalDetachTimestampOpt
 
-  private def cleanUpAfterCreateClusterError(clusterId: KubernetesClusterLeoId, project: GoogleProject)(implicit
-    ev: Ask[F, AppContext]
-  ): F[Unit] =
-    for {
-      ctx <- ev.ask
-      _ <- logger.info(ctx.loggingCtx)(
-        s"Beginning clean up for cluster $clusterId in project $project due to an error during cluster creation"
-      )
-      _ <- kubernetesClusterQuery.markPendingDeletion(clusterId).transaction
-      _ <- getGkeAlgFromRegistry().deleteAndPollCluster(DeleteClusterParams(clusterId, project)).handleErrorWith { e =>
-        // we do not want to bubble up errors with cluster clean-up
-        logger.error(ctx.loggingCtx, e)(
-          s"An error occurred during resource clean up for cluster ${clusterId} in project ${project}"
-        )
-      }
-    } yield ()
-
   private def resolveAppType(appType: AppType, chart: Option[Chart]): String = appType match {
     case AppType.Allowed =>
       chart match {
@@ -1395,59 +1262,6 @@ class LeoPubsubMessageSubscriber[F[_]](
           )
         }
       }
-    } yield ()
-
-  private[monitor] def handleStopAppMessage(msg: StopAppMessage)(implicit ev: Ask[F, AppContext]): F[Unit] =
-    for {
-      ctx <- ev.ask
-      stopApp = getGkeAlgFromRegistry()
-        .stopAndPollApp(StopAppParams(msg.appId, msg.appName, msg.project))
-        .adaptError { case e =>
-          PubsubKubernetesError(
-            AppError(messageOf(e), ctx.now, ErrorAction.StopApp, ErrorSource.App, None, Some(ctx.traceId)),
-            Some(msg.appId),
-            false,
-            None,
-            None,
-            None
-          )
-        }
-      _ <- asyncTasks.offer(
-        Task(ctx.traceId,
-             stopApp,
-             Some(handleKubernetesError),
-             ctx.now,
-             TaskMetricsTags("stopApp", None, None, CloudProvider.Gcp)
-        )
-      )
-    } yield ()
-
-  private[monitor] def handleStartAppMessage(
-    msg: StartAppMessage
-  )(implicit ev: Ask[F, AppContext]): F[Unit] =
-    for {
-      ctx <- ev.ask
-      startApp = getGkeAlgFromRegistry()
-        .startAndPollApp(StartAppParams(msg.appId, msg.appName, msg.project))
-        .adaptError { case e =>
-          PubsubKubernetesError(
-            AppError(messageOf(e), ctx.now, ErrorAction.StartApp, ErrorSource.App, None, Some(ctx.traceId)),
-            Some(msg.appId),
-            false,
-            None,
-            None,
-            None
-          )
-        }
-
-      _ <- asyncTasks.offer(
-        Task(ctx.traceId,
-             startApp,
-             Some(handleKubernetesError),
-             ctx.now,
-             TaskMetricsTags("startApp", None, Some(false), CloudProvider.Gcp)
-        )
-      )
     } yield ()
 
   // Returns the exception message, falling back to the class name when getMessage is null.
@@ -1635,11 +1449,9 @@ class LeoPubsubMessageSubscriber[F[_]](
     logger.info(s"Getting googleDiskService from registry")
     cloudSpecificDependenciesRegistry.lookup[GcpDependencies[F]].get.googleDiskService
   }
-  private def getGoogleStorageServiceFromRegistry(): GoogleStorageService[F] =
-    cloudSpecificDependenciesRegistry.lookup[GcpDependencies[F]].get.googleStorageService
-  private def getGkeAlgFromRegistry(): GKEAlgebra[F] = {
-    logger.info(s"Getting gkeAlg from registry")
-    cloudSpecificDependenciesRegistry.lookup[GKEAlgebra[F]].get
+  private def getGalaxyVmAlgFromRegistry(): GalaxyVmAlgebra[F] = {
+    logger.info(s"Getting galaxyVmAlg from registry")
+    cloudSpecificDependenciesRegistry.lookup[GalaxyVmAlgebra[F]].get
   }
   private def getMonitorFromRegistry(): RuntimeMonitor[F, CloudService] = {
     logger.info(s"Getting monitor from registry")

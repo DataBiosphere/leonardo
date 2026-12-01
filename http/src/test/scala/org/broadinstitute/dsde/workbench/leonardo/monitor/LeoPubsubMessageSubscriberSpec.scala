@@ -182,7 +182,7 @@ class LeoPubsubMessageSubscriberSpec
     val gcpDependencies = mock[GcpDependencies[IO]]
     when(gcpDependencies.googleDiskService).thenReturn(MockGoogleDiskService)
     serviceRegistry.register[GcpDependencies[IO]](gcpDependencies)
-    serviceRegistry.register[GKEAlgebra[IO]](new org.broadinstitute.dsde.workbench.leonardo.MockGKEService)
+    serviceRegistry.register[GalaxyVmAlgebra[IO]](new MockGalaxyVmAlgebra)
 
   }
 
@@ -896,7 +896,7 @@ class LeoPubsubMessageSubscriberSpec
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
 
-  it should "handle create app message with a create cluster" in isolatedDbTest {
+  it should "handle create app message" in isolatedDbTest {
 
     val savedCluster1 = makeKubeCluster(1).save()
     val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
@@ -945,17 +945,17 @@ class LeoPubsubMessageSubscriberSpec
         )
       )
       getDisk.status shouldBe DiskStatus.Ready
-      // Galaxy VM path: GKEInterpreter.createAndPollApp calls updateLastUsedBy, so appRestore is
+      // Galaxy VM path: GalaxyVmInterpreter.createAndPollApp calls updateLastUsedBy, so appRestore is
       // AppRestore.Other (no PVC ID — VM-based Galaxy has no Kubernetes PVC).
       appRestore shouldBe Some(AppRestore.Other(savedApp1.id))
     }
 
-    implicit val gkeAlg: GKEAlgebra[IO] = makeGKEInterp(nodepoolLock, List(savedApp1.release))
+    implicit val galaxyVmAlg: GalaxyVmAlgebra[IO] = makeGalaxyVmInterp()
     implicit val googleDiskService = MockGoogleDiskService
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, gkeAlgebra = gkeAlg)
+      makeLeoSubscriber(asyncTaskQueue = queue, galaxyVmAlg = galaxyVmAlg)
 
     val res =
       for {
@@ -971,65 +971,6 @@ class LeoPubsubMessageSubscriberSpec
           AppType.Galaxy,
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
-          Some(tr),
-          false,
-          Some(GcsBucketName("fc-bucket"))
-        )
-
-        asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
-        _ <- leoSubscriber.handleCreateAppMessage(msg)
-        _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
-      } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "handle create app message with no AppMachineType if for non galaxy app" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    val disk = makePersistentDisk(Some(DiskName("disk1")), Some(FormattedBy.Galaxy))
-      .save()
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id).copy(appType = AppType.Cromwell)
-    val savedApp1 = makeApp1
-      .copy(appResources =
-        makeApp1.appResources.copy(
-          disk = Some(disk),
-          services = List(makeService(1), makeService(2)),
-          kubernetesServiceAccountName = Some(ServiceAccountName("cromwell-ksa"))
-        )
-      )
-      .save()
-
-    val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
-        .transaction
-      getApp = getAppOpt.get
-    } yield getApp.app.status shouldBe AppStatus.Running
-
-    val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    implicit val gkeAlgebra = makeGKEInterp(nodepoolLock, List(savedApp1.release))
-    implicit val googleDiskService = MockGoogleDiskService
-
-    val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, gkeAlgebra = gkeAlgebra)
-
-    val res =
-      for {
-        tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
-        msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)),
-          savedApp1.id,
-          savedApp1.appName,
-          Some(disk.id),
-          Map.empty,
-          AppType.Galaxy,
-          savedApp1.appResources.namespace,
-          None,
           Some(tr),
           false,
           Some(GcsBucketName("fc-bucket"))
@@ -1107,10 +1048,10 @@ class LeoPubsubMessageSubscriberSpec
     }
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    implicit val gkeAlgebra = makeGKEInterp(nodepoolLock, List(savedApp1.release, savedApp2.release))
+    implicit val galaxyVmAlg = makeGalaxyVmInterp()
     implicit val googleDiskService = MockGoogleDiskService
 
-    val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue, gkeAlgebra = gkeAlgebra)
+    val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue, galaxyVmAlg = galaxyVmAlg)
 
     val res =
       for {
@@ -1287,12 +1228,12 @@ class LeoPubsubMessageSubscriberSpec
     val googleStorageService: GoogleStorageService[IO] = mock[GoogleStorageService[IO]]
     when(googleStorageService.deleteBucket(any, any, anyBoolean(), any, any, any))
       .thenReturn(fs2.Stream.emit(true).covary[IO])
-    implicit val gkeAlg: GKEAlgebra[IO] = new org.broadinstitute.dsde.workbench.leonardo.MockGKEService
+    implicit val galaxyVmAlg: GalaxyVmAlgebra[IO] = new MockGalaxyVmAlgebra
 
     val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue,
                                           diskService = googleDiskService,
                                           storageService = googleStorageService,
-                                          gkeAlgebra = gkeAlg
+                                          galaxyVmAlg = galaxyVmAlg
     )
 
     val res = for {
@@ -1306,7 +1247,7 @@ class LeoPubsubMessageSubscriberSpec
       asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
       _ <- leoSubscriber.handleDeleteAppMessage(msg)
       _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
-    } yield verify(googleStorageService, times(1)).deleteBucket(any, any, anyBoolean(), any, any, any)
+    } yield verify(googleStorageService, never()).deleteBucket(any, any, anyBoolean(), any, any, any)
 
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
@@ -1314,9 +1255,7 @@ class LeoPubsubMessageSubscriberSpec
   it should "handle an error in delete app" in isolatedDbTest {
     val savedCluster1 = makeKubeCluster(1).save()
     val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    // Use Cromwell (GKE/Helm path) so the deleteNamespace error triggers AppStatus.Error.
-    // Galaxy now uses the VM path which swallows deleteInstance errors gracefully.
-    val savedApp1 = makeApp(1, savedNodepool1.id, appType = AppType.Cromwell).save()
+    val savedApp1 = makeApp(1, savedNodepool1.id).save()
     val mockAckConsumer = mock[AckHandler]
 
     val assertions = for {
@@ -1330,29 +1269,11 @@ class LeoPubsubMessageSubscriberSpec
       getApp.nodepool.status shouldBe NodepoolStatus.Unspecified
     }
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val mockKubernetesService = new MockKubernetesService(PodStatus.Failed, appRelease = List(savedApp1.release)) {
-      override def deleteNamespace(
-        clusterId: GKEModels.KubernetesClusterId,
-        namespace: KubernetesModels.KubernetesNamespace
-      )(implicit ev: Ask[IO, TraceId]): IO[Unit] = IO.raiseError(new Exception("test error"))
+    val galaxyVmAlg = new MockGalaxyVmAlgebra {
+      override def deleteAndPollApp(params: DeleteAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] =
+        IO.raiseError(new Exception("test error"))
     }
-    val gkeInter = new GKEInterpreter[IO](
-      Config.gkeInterpConfig,
-      bucketHelper,
-      vpcInterp,
-      MockGKEService,
-      mockKubernetesService,
-      MockHelm,
-      MockAppDAO,
-      credentials,
-      iamDAOKubernetes,
-      makeDetachingDiskInterp(),
-      MockAppDescriptorDAO,
-      nodepoolLock,
-      resourceService,
-      FakeGoogleComputeService
-    )
-    val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue, gkeAlgebra = gkeInter)
+    val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue, galaxyVmAlg = galaxyVmAlg)
 
     val res =
       for {
@@ -1413,11 +1334,11 @@ class LeoPubsubMessageSubscriberSpec
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    implicit val gkeAlgebra = makeGKEInterp(nodepoolLock, List(savedApp1.release))
+    implicit val galaxyVmAlg = makeGalaxyVmInterp()
     implicit val googleDiskService = MockGoogleDiskService
 
     val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, gkeAlgebra = gkeAlgebra)
+      makeLeoSubscriber(asyncTaskQueue = queue, galaxyVmAlg = galaxyVmAlg)
 
     val res =
       for {
@@ -1450,7 +1371,7 @@ class LeoPubsubMessageSubscriberSpec
     val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
 
     val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id, appType = AppType.Cromwell)
+    val makeApp1 = makeApp(1, savedNodepool1.id)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1464,21 +1385,7 @@ class LeoPubsubMessageSubscriberSpec
     // we could use mockito for this functionality, but it would be overly complicated since we wish to override other functionality of the mock as well
     var deleteCalled = false
 
-    val helmClient = new MockHelm {
-      override def installChart(release: Release,
-                                chartName: ChartName,
-                                chartVersion: ChartVersion,
-                                values: Values,
-                                createNamespace: Boolean
-      ): Kleisli[IO, AuthContext, Unit] =
-        if (chartName == Config.gkeInterpConfig.terraAppSetupChartConfig.chartName)
-          Kleisli.liftF(IO.raiseError(new Exception("this is an intentional test exception")))
-        else Kleisli.liftF(IO.unit)
-    }
-
     val assertions = for {
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster1.id).transaction
-      getCluster = clusterOpt.get
       getAppOpt <- KubernetesServiceDbQueries
         .getFullAppById(savedCluster1.cloudContext, savedApp1.id)
         .transaction
@@ -1486,49 +1393,28 @@ class LeoPubsubMessageSubscriberSpec
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      getCluster.status shouldBe KubernetesClusterStatus.Running
-      // The non-default nodepool should still be there, as it is not deleted on app deletion
-      getCluster.nodepools.size shouldBe 2
-      getCluster.nodepools.filter(_.isDefault).head.status shouldBe NodepoolStatus.Running
       getApp.app.errors.size shouldBe 1
       getApp.app.status shouldBe AppStatus.Error
-      getApp.nodepool.status shouldBe NodepoolStatus.Running
       getApp.app.auditInfo.destroyedDate shouldBe None
       getDisk.status shouldBe DiskStatus.Deleted
       deleteCalled shouldBe true
     }
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val mockKubernetesService = new MockKubernetesService(PodStatus.Succeeded, List(savedApp1.release)) {
-      override def deleteNamespace(
-        clusterId: GKEModels.KubernetesClusterId,
-        namespace: KubernetesModels.KubernetesNamespace
-      )(implicit ev: Ask[IO, TraceId]): IO[Unit] =
+    implicit val galaxyVmAlg: GalaxyVmAlgebra[IO] = new MockGalaxyVmAlgebra {
+      override def createAndPollApp(params: CreateAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] =
+        IO.raiseError(new Exception("this is an intentional test exception"))
+
+      override def deleteAndPollApp(params: DeleteAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] =
         IO {
           deleteCalled = true
         }
     }
-    implicit val gkeInterp = new GKEInterpreter[IO](
-      Config.gkeInterpConfig,
-      bucketHelper,
-      vpcInterp,
-      MockGKEService,
-      mockKubernetesService,
-      helmClient,
-      MockAppDAO,
-      credentials,
-      iamDAOKubernetes,
-      makeDetachingDiskInterp(),
-      MockAppDescriptorDAO,
-      nodepoolLock,
-      resourceService,
-      FakeGoogleComputeService
-    )
 
     implicit val googleDiskService: GoogleDiskService[IO] = makeDetachingDiskInterp()
 
     val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, diskService = googleDiskService, gkeAlgebra = gkeInterp)
+      makeLeoSubscriber(asyncTaskQueue = queue, diskService = googleDiskService, galaxyVmAlg = galaxyVmAlg)
 
     val res =
       for {
@@ -1541,7 +1427,7 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appName,
           Some(disk.id),
           Map.empty,
-          AppType.Cromwell,
+          AppType.Galaxy,
           savedApp1.appResources.namespace,
           None,
           Some(tr),
@@ -1589,12 +1475,12 @@ class LeoPubsubMessageSubscriberSpec
     }
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    implicit val gkeAlg = new org.broadinstitute.dsde.workbench.leonardo.MockGKEService {
+    implicit val galaxyVmAlg = new MockGalaxyVmAlgebra {
       override def createAndPollApp(params: CreateAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] =
         IO.raiseError(new RuntimeException("app creation failed"))
     }
     val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, diskService = makeDetachingDiskInterp(), gkeAlgebra = gkeAlg)
+      makeLeoSubscriber(asyncTaskQueue = queue, diskService = makeDetachingDiskInterp(), galaxyVmAlg = galaxyVmAlg)
 
     implicit val googleDiskService: GoogleDiskService[IO] =
       serviceRegistry.lookup[GcpDependencies[IO]].get.googleDiskService // googleDiskService
@@ -1622,195 +1508,6 @@ class LeoPubsubMessageSubscriberSpec
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
         _ <- leoSubscriber.handleCreateAppMessage(msg)
         _ <- withInfiniteStream(asyncTaskProcessor.process, assertions, maxRetry = 50)
-      } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "delete a cluster and put that app in error status on cluster error" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-
-    val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
-    val savedApp1 = makeApp1
-      .copy(appResources =
-        makeApp1.appResources.copy(
-          disk = Some(disk),
-          services = List(makeService(1), makeService(2))
-        )
-      )
-      .save()
-    val mockAckConsumer = mock[AckHandler]
-
-    val assertions = for {
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster1.id, true).transaction
-      getCluster = clusterOpt.get
-      getAppOpt <- KubernetesServiceDbQueries
-        .getFullAppById(savedCluster1.cloudContext, savedApp1.id)
-        .transaction
-      getApp = getAppOpt.get
-    } yield {
-      getCluster.status shouldBe KubernetesClusterStatus.Deleted
-      getCluster.nodepools.map(_.status).distinct shouldBe List(NodepoolStatus.Deleted)
-      getApp.app.status shouldBe AppStatus.Error
-      getApp.app.errors.size shouldBe 1
-    }
-
-    val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    val mockGKEService = new MockGKEService {
-      override def createCluster(request: GKEModels.KubernetesCreateClusterRequest)(implicit
-        ev: Ask[IO, TraceId]
-      ): IO[Option[com.google.api.services.container.model.Operation]] = IO.raiseError(new Exception("test exception"))
-    }
-    val gkeInterp = new GKEInterpreter[IO](
-      Config.gkeInterpConfig,
-      bucketHelper,
-      vpcInterp,
-      mockGKEService,
-      new MockKubernetesService(PodStatus.Succeeded),
-      MockHelm,
-      MockAppDAO,
-      credentials,
-      iamDAO,
-      makeDetachingDiskInterp(),
-      MockAppDescriptorDAO,
-      nodepoolLock,
-      resourceService,
-      FakeGoogleComputeService
-    )
-    val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, diskService = makeDetachingDiskInterp(), gkeAlgebra = gkeInterp)
-
-    val res =
-      for {
-        tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
-        msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)),
-          savedApp1.id,
-          savedApp1.appName,
-          None,
-          Map.empty,
-          // Use Cromwell so the GKE cluster creation path is taken and mockGKEService.createCluster can throw.
-          // Galaxy skips cluster creation (VM path), so the mock would have no effect.
-          AppType.Cromwell,
-          savedApp1.appResources.namespace,
-          None,
-          Some(tr),
-          false,
-          Some(GcsBucketName("fc-bucket"))
-        )
-        asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
-        _ <- leoSubscriber.messageHandler(ReceivedMessage(msg, None, instantTimestamp, mockAckConsumer))
-        _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
-      } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "handle StopAppMessage" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).copy(status = NodepoolStatus.Running).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).copy(status = AppStatus.Stopping).save()
-
-    val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue)
-
-    implicit val gkeAlg: GKEAlgebra[IO] = serviceRegistry.lookup[GKEAlgebra[IO]].get
-
-    val res =
-      for {
-        tr <- traceId.ask[TraceId]
-        msg = StopAppMessage(savedApp1.id,
-                             savedApp1.appName,
-                             savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                             Some(tr)
-        )
-        _ <- leoSubscriber.handleStopAppMessage(msg)
-      } yield ()
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "handle StartAppMessage" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).copy(status = NodepoolStatus.Running).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).copy(status = AppStatus.Starting).save()
-
-    val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue)
-
-    implicit val gkeAlg: GKEAlgebra[IO] = serviceRegistry.lookup[GKEAlgebra[IO]].get
-
-    val res =
-      for {
-        tr <- traceId.ask[TraceId]
-        msg = StartAppMessage(savedApp1.id,
-                              savedApp1.appName,
-                              savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                              Some(tr)
-        )
-        _ <- leoSubscriber.handleStartAppMessage(msg)
-      } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "handle start app timeouts" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).copy(status = NodepoolStatus.Running).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).copy(status = AppStatus.Starting).save()
-
-    val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries.getFullAppById(savedCluster1.cloudContext, savedApp1.id).transaction
-      getApp = getAppOpt.get
-    } yield {
-      getApp.app.errors.size shouldBe 1
-      getApp.app.errors.head.errorMessage should include(
-        "GALAXY startup has failed or timed out for app app1 in cluster"
-      )
-      getApp.app.errors.head.action shouldBe ErrorAction.StartApp
-      getApp.app.errors.head.source shouldBe ErrorSource.App
-      getApp.app.status shouldBe AppStatus.Stopped
-      getApp.nodepool.status shouldBe NodepoolStatus.Running
-      getApp.nodepool.autoscalingEnabled shouldBe true
-      getApp.nodepool.numNodes shouldBe NumNodes(2)
-    }
-    val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    implicit val gkeInterp = new GKEInterpreter[IO](
-      Config.gkeInterpConfig,
-      bucketHelper,
-      vpcInterp,
-      MockGKEService,
-      new MockKubernetesService(),
-      MockHelm,
-      new MockAppDAO(false),
-      credentials,
-      iamDAOKubernetes,
-      makeDetachingDiskInterp(),
-      MockAppDescriptorDAO,
-      nodepoolLock,
-      resourceService,
-      FakeGoogleComputeService
-    )
-
-    val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, diskService = makeDetachingDiskInterp(), gkeAlgebra = gkeInterp)
-
-    val res =
-      for {
-        tr <- traceId.ask[TraceId]
-        msg = StartAppMessage(savedApp1.id,
-                              savedApp1.appName,
-                              savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                              Some(tr)
-        )
-        // create a GKEInterpreter instance with a 'down' GalaxyDAO to simulate a timeout
-        asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
-        _ <- leoSubscriber.handleStartAppMessage(msg)
-        _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
       } yield ()
 
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
@@ -1866,11 +1563,11 @@ class LeoPubsubMessageSubscriberSpec
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    implicit val gkeAlg = makeGKEInterp(nodepoolLock, List(savedApp1.release))
+    implicit val galaxyVmAlg = makeGalaxyVmInterp()
     implicit val googleDiskService = MockGoogleDiskService
 
     val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, gkeAlgebra = gkeAlg)
+      makeLeoSubscriber(asyncTaskQueue = queue, galaxyVmAlg = galaxyVmAlg)
 
     val res =
       for {
@@ -1919,7 +1616,7 @@ class LeoPubsubMessageSubscriberSpec
 
     implicit val googleDiskService: GoogleDiskService[IO] =
       serviceRegistry.lookup[GcpDependencies[IO]].get.googleDiskService // googleDiskService
-    implicit val gkeAlg: GKEAlgebra[IO] = serviceRegistry.lookup[GKEAlgebra[IO]].get
+    implicit val galaxyVmAlg: GalaxyVmAlgebra[IO] = serviceRegistry.lookup[GalaxyVmAlgebra[IO]].get
 
     val res =
       for {
@@ -2026,31 +1723,20 @@ class LeoPubsubMessageSubscriberSpec
     verify(metrics, times(1)).recordDuration(startsWith(s"pubsub/fail"), any(), any(), any())(any())
   }
 
-  def makeGKEInterp(lock: KeyLock[IO, GKEModels.KubernetesClusterId],
-                    appRelease: List[Release] = List.empty
-  ): GKEInterpreter[IO] =
-    new GKEInterpreter[IO](
-      Config.gkeInterpConfig,
-      bucketHelper,
+  def makeGalaxyVmInterp(): GalaxyVmInterpreter[IO] =
+    new GalaxyVmInterpreter[IO](
+      Config.galaxyVmInterpConfig,
       vpcInterp,
-      MockGKEService,
-      new MockKubernetesService(PodStatus.Succeeded, appRelease = appRelease),
-      MockHelm,
-      MockAppDAO,
-      credentials,
       iamDAOKubernetes,
-      makeDetachingDiskInterp(),
-      MockAppDescriptorDAO,
-      lock,
-      resourceService,
-      galaxyComputeService
+      galaxyComputeService,
+      MockAppDAO
     )
 
   def makeLeoSubscriber(
     runtimeMonitor: RuntimeMonitor[IO, CloudService] = MockRuntimeMonitor,
     asyncTaskQueue: Queue[IO, Task[IO]] =
       Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global),
-    gkeAlgebra: GKEAlgebra[IO] = new org.broadinstitute.dsde.workbench.leonardo.MockGKEService,
+    galaxyVmAlg: GalaxyVmAlgebra[IO] = new MockGalaxyVmAlgebra,
     diskService: GoogleDiskService[IO] = MockGoogleDiskService,
     storageService: GoogleStorageService[IO] = FakeGoogleStorageService,
     dataprocRuntimeAlgebra: RuntimeAlgebra[IO] = dataprocInterp,
@@ -2068,7 +1754,7 @@ class LeoPubsubMessageSubscriberSpec
     when(gcpDependencies.googleDiskService).thenReturn(diskService)
     when(gcpDependencies.googleStorageService).thenReturn(storageService)
     subscriberServicesRegistry.register[GcpDependencies[IO]](gcpDependencies)
-    subscriberServicesRegistry.register[GKEAlgebra[IO]](gkeAlgebra)
+    subscriberServicesRegistry.register[GalaxyVmAlgebra[IO]](galaxyVmAlg)
     val cloudSubscriber = mock[CloudSubscriber[IO, LeoPubsubMessage]]
     when(cloudSubscriber.messages).thenReturn(Stream.empty)
 

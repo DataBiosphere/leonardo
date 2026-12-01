@@ -68,22 +68,6 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
 
     val gcpDependencies: GcpDependencies[IO] = cloudSpecificDependencies.lookup[GcpDependencies[IO]].get
 
-    val gkeAlg = new GKEInterpreter[IO](
-      gkeInterpConfig,
-      gcpDependencies.bucketHelper,
-      gcpDependencies.vpcInterp,
-      gcpDependencies.gkeService,
-      gcpDependencies.kubeService,
-      baselineDependencies.helmClient,
-      baselineDependencies.appDAO,
-      gcpDependencies.credentials,
-      gcpDependencies.googleIamDAO,
-      gcpDependencies.googleDiskService,
-      baselineDependencies.appDescriptorDAO,
-      baselineDependencies.nodepoolLock,
-      gcpDependencies.googleResourceService,
-      gcpDependencies.googleComputeService
-    )
     val monitorAtBoot =
       new MonitorAtBoot[IO](
         baselineDependencies.publisherQueue,
@@ -94,14 +78,11 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
     val nonLeoMessageSubscriber =
       new NonLeoMessageSubscriber[IO](
         NonLeoMessageSubscriberConfig(gceConfig.userDiskDeviceName),
-        gkeAlg,
         gcpDependencies.googleComputeService,
         baselineDependencies.samDAO,
         baselineDependencies.authProvider,
         gcpDependencies.nonLeoMessageSubscriber,
-        gcpDependencies.cryptoMiningUserPublisher,
-        baselineDependencies.asyncTasksQueue,
-        baselineDependencies.samService
+        gcpDependencies.cryptoMiningUserPublisher
       )
 
     List(
@@ -331,21 +312,12 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
     )
 
     // Services used by Leo PubSub Message subscriber (Backend)
-    val gkeAlg = new GKEInterpreter[IO](
-      gkeInterpConfig,
-      gcpDependencies.bucketHelper,
+    val galaxyVmAlg = new GalaxyVmInterpreter[IO](
+      galaxyVmInterpConfig,
       gcpDependencies.vpcInterp,
-      gcpDependencies.gkeService,
-      gcpDependencies.kubeService,
-      baselineDependencies.helmClient,
-      baselineDependencies.appDAO,
-      gcpDependencies.credentials,
       gcpDependencies.googleIamDAO,
-      gcpDependencies.googleDiskService,
-      baselineDependencies.appDescriptorDAO,
-      baselineDependencies.nodepoolLock,
-      gcpDependencies.googleResourceService,
-      gcpDependencies.googleComputeService
+      gcpDependencies.googleComputeService,
+      baselineDependencies.appDAO
     )
 
     implicit val clusterToolToToolDao = ToolDAO.clusterToolToToolDao(baselineDependencies.jupyterDAO,
@@ -388,7 +360,7 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
     servicesRegistry.register[DataprocInterpreter[IO]](dataprocInterp)
     servicesRegistry.register[GceInterpreter[IO]](gceInterp)
     servicesRegistry.register[GcpDependencies[IO]](gcpDependencies)
-    servicesRegistry.register[GKEAlgebra[IO]](gkeAlg)
+    servicesRegistry.register[GalaxyVmAlgebra[IO]](galaxyVmAlg)
     servicesRegistry.register[RuntimeMonitor[IO, CloudService]](cloudServiceRuntimeMonitor)
     servicesRegistry.register[ResourcesService[IO]](resourcesService)
     servicesRegistry.register[LeoAppServiceInterp[IO]](leoKubernetesService)

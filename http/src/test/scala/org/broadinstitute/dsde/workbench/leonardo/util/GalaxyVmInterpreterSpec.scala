@@ -32,7 +32,7 @@ class GalaxyVmInterpreterSpec extends AnyFlatSpecLike with TestComponent with Le
     new VPCInterpreter[IO](Config.vpcInterpreterConfig, FakeGoogleResourceService, FakeGoogleComputeService)
 
   val galaxyVmInterp = new GalaxyVmInterpreter[IO](
-    Config.gkeInterpConfig,
+    Config.galaxyVmInterpConfig,
     vpcInterp,
     new MockGoogleIamDAO,
     FakeGoogleComputeService,

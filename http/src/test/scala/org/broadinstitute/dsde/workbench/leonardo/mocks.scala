@@ -230,39 +230,10 @@ class MockKubernetesService(podStatus: PodStatus = PodStatus.Running, appRelease
     IO.unit
 }
 
-class MockGKEService extends GKEAlgebra[IO] {
-
-  /** Creates a GKE cluster but doesn't wait for its completion. */
-  override def createCluster(params: CreateClusterParams)(implicit
-    ev: Ask[IO, AppContext]
-  ): IO[Option[CreateClusterResult]] = IO.pure(None)
-
-  /**
-   * Polls a creating GKE cluster for its completion and also does other cluster-wide set-up like
-   * install nginx ingress controller.
-   */
-  override def pollCluster(params: PollClusterParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
-
-  /** Creates a GKE nodepool but doesn't wait for its completion. */
-  override def createAndPollNodepool(params: CreateNodepoolParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
-
-  /** Creates an app and polls it for completion. */
+class MockGalaxyVmAlgebra extends GalaxyVmAlgebra[IO] {
   override def createAndPollApp(params: CreateAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
 
-  /** Deletes a cluster and polls for completion */
-  override def deleteAndPollCluster(params: DeleteClusterParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
-
-  /** Deletes a nodepool and polls for completion */
-  override def deleteAndPollNodepool(params: DeleteNodepoolParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
-
-  /** Deletes an app and polls for completion */
   override def deleteAndPollApp(params: DeleteAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
-
-  /** Stops an app and polls for completion */
-  override def stopAndPollApp(params: StopAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
-
-  /** Starts an app and polls for completion */
-  override def startAndPollApp(params: StartAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit
 }
 
 class BaseMockSamService extends SamService[IO] {

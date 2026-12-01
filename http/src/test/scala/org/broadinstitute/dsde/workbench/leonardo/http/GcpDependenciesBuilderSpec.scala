@@ -86,7 +86,7 @@ class GcpDependenciesBuilderSpec
     registry.lookup[DataprocInterpreter[IO]].get shouldBe a[DataprocInterpreter[IO]]
     registry.lookup[GceInterpreter[IO]].get shouldBe a[GceInterpreter[IO]]
     registry.lookup[GcpDependencies[IO]].get shouldBe a[GcpDependencies[IO]]
-    registry.lookup[GKEAlgebra[IO]].get shouldBe a[GKEAlgebra[IO]]
+    registry.lookup[GalaxyVmAlgebra[IO]].get shouldBe a[GalaxyVmAlgebra[IO]]
     registry.lookup[RuntimeMonitor[IO, CloudService]].get shouldBe a[RuntimeMonitor[IO, CloudService]]
     registry.lookup[ResourcesService[IO]].get shouldBe a[ResourcesServiceInterp[IO]]
     registry.lookup[LeoAppServiceInterp[IO]].get shouldBe a[LeoAppServiceInterp[IO]]
@@ -149,7 +149,7 @@ class GcpDependenciesBuilderSpec
     registry.register[DiskService[IO]](mock[DiskService[IO]])
     registry.register[DataprocInterpreter[IO]](mock[DataprocInterpreter[IO]])
     registry.register[GceInterpreter[IO]](mock[GceInterpreter[IO]])
-    registry.register[GKEAlgebra[IO]](mock[GKEAlgebra[IO]])
+    registry.register[GalaxyVmAlgebra[IO]](mock[GalaxyVmAlgebra[IO]])
     registry.register[RuntimeMonitor[IO, CloudService]](mock[RuntimeMonitor[IO, CloudService]])
     registry.register[ResourcesServiceInterp[IO]](mock[ResourcesServiceInterp[IO]])
     registry.register[LeoAppServiceInterp[IO]](mock[LeoAppServiceInterp[IO]])

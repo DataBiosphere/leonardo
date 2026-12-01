@@ -40,10 +40,12 @@ import org.broadinstitute.dsde.workbench.leonardo.dao.AppDAO
 import org.broadinstitute.dsde.workbench.leonardo.dao.google.{buildMachineTypeUri, buildSubnetworkUri}
 import org.broadinstitute.dsde.workbench.leonardo.db._
 import org.broadinstitute.dsde.workbench.leonardo.http._
+import org.broadinstitute.dsde.workbench.leonardo.http.service.AppNotFoundException
 import org.broadinstitute.dsde.workbench.leonardo.util.GalaxyVmInterpreter._
 import org.broadinstitute.dsde.workbench.model.google.{GoogleProject, ServiceAccountDisplayName}
 import org.broadinstitute.dsde.workbench.model.google.iam.IamMemberTypes
 import org.broadinstitute.dsde.workbench.model.{IP, WorkbenchEmail}
+import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.broadinstitute.dsde.workbench.util2.InstanceName
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.{JcaX509CertificateConverter, JcaX509CertificateHolder, JcaX509v3CertificateBuilder}
@@ -63,7 +65,7 @@ import scala.jdk.CollectionConverters._
 
 /** Provisions and deletes the GCE VM that runs a Galaxy app. */
 class GalaxyVmInterpreter[F[_]](
-  config: GKEInterpreterConfig,
+  config: GalaxyVmInterpreterConfig,
   vpcAlg: VPCAlgebra[F],
   googleIamDAO: GoogleIamDAO,
   computeService: GoogleComputeService[F],
@@ -72,10 +74,72 @@ class GalaxyVmInterpreter[F[_]](
   executionContext: ExecutionContext,
   logger: StructuredLogger[F],
   dbRef: DbReference[F],
+  metrics: OpenTelemetryMetrics[F],
   F: Async[F]
-) {
+) extends GalaxyVmAlgebra[F] {
   implicit private def optionDoneCheckable[A]: DoneCheckable[Option[A]] = (a: Option[A]) => a.isDefined
   implicit private def booleanDoneCheckable: DoneCheckable[Boolean] = identity[Boolean]
+
+  override def createAndPollApp(params: CreateAppParams)(implicit ev: Ask[F, AppContext]): F[Unit] =
+    for {
+      ctx <- ev.ask
+      cloudContext = CloudContext.Gcp(params.googleProject)
+      dbAppOpt <- KubernetesServiceDbQueries.getActiveFullAppByName(cloudContext, params.appName).transaction
+      dbApp <- F.fromOption(
+        dbAppOpt,
+        AppNotFoundException(cloudContext, params.appName, ctx.traceId, "No active app found in DB")
+      )
+      app = dbApp.app
+      // Idempotency: if the app is already Running, skip creation to avoid double-recording usage
+      _ <-
+        if (app.status == AppStatus.Running)
+          logger.info(ctx.loggingCtx)(
+            s"App ${app.appName.value} is already Running, skipping creation (idempotent)"
+          )
+        else
+          for {
+            _ <- F.raiseUnless(app.appType == AppType.Galaxy)(
+              AppCreationException(s"App type ${app.appType} is not supported", Some(ctx.traceId))
+            )
+            diskOpt <- appQuery.getDiskId(app.id).transaction
+            diskId <- F.fromOption(diskOpt, DiskNotFoundForAppException(app.id, ctx.traceId))
+
+            _ <- logger.info(ctx.loggingCtx)(s"Begin App(${app.appName.value}) Creation.")
+
+            nfsDisk <- F.fromOption(
+              app.appResources.disk,
+              AppCreationException(
+                s"NFS disk not found in DB for app ${app.appName.value} | trace id: ${ctx.traceId}"
+              )
+            )
+
+            _ <- installGalaxyVm(dbApp.cluster, app, nfsDisk, params.googleProject, params.restore)
+            _ <- persistentDiskQuery.updateLastUsedBy(diskId, app.id).transaction
+
+            _ <- logger.info(ctx.loggingCtx)(s"Finished app creation for app ${app.appName.value}")
+
+            readyTime <- F.realTimeInstant
+            _ <- appUsageQuery.recordStart(params.appId, readyTime)
+            _ <- appQuery.updateStatus(params.appId, AppStatus.Running).transaction
+          } yield ()
+    } yield ()
+
+  override def deleteAndPollApp(params: DeleteAppParams)(implicit ev: Ask[F, AppContext]): F[Unit] =
+    for {
+      ctx <- ev.ask
+      cloudContext = CloudContext.Gcp(params.googleProject)
+      dbAppOpt <- KubernetesServiceDbQueries.getFullAppById(cloudContext, params.appId).transaction
+      dbApp <- F.fromOption(
+        dbAppOpt,
+        AppNotFoundException(cloudContext, params.appName, ctx.traceId, "No active app found in DB")
+      )
+      _ <- F.raiseUnless(dbApp.app.appType == AppType.Galaxy)(
+        AppDeletionException(s"App type ${dbApp.app.appType} is not supported")
+      )
+      _ <- logger.info(ctx.loggingCtx)(s"Beginning app deletion for app ${dbApp.app.appName.value}")
+      _ <- deleteGalaxyVm(dbApp)
+      _ <- logger.info(ctx.loggingCtx)(s"Delete app operation has finished for app ${dbApp.app.appName.value}")
+    } yield ()
 
   private[util] def installGalaxyVm(
     dbCluster: KubernetesCluster,
@@ -464,14 +528,14 @@ class GalaxyVmInterpreter[F[_]](
               }
           }
         },
-        config.monitorConfig.createApp.maxAttempts,
-        config.monitorConfig.createApp.interval
+        config.createAppMonitorConfig.maxAttempts,
+        config.createAppMonitorConfig.interval
       ).compile.lastOrError
 
       (internalIp, externalIp) <- F.fromOption(
         ipPairOpt,
         AppCreationException(
-          s"Galaxy VM ${instanceName.value} did not obtain an IP after ${config.monitorConfig.createApp.interruptAfter}",
+          s"Galaxy VM ${instanceName.value} did not obtain an IP after ${config.createAppMonitorConfig.interruptAfter}",
           traceId = Some(ctx.traceId)
         )
       )
@@ -509,9 +573,9 @@ class GalaxyVmInterpreter[F[_]](
       // Galaxy's Python API to be fully initialised and only returns 200 at that point.
       isDone <- streamFUntilDone(
         appDao.isVmReachable(externalIp, 443, ctx.traceId, s"$galaxyUrlPrefix/api/version"),
-        config.monitorConfig.createApp.maxAttempts,
-        config.monitorConfig.createApp.interval
-      ).interruptAfter(config.monitorConfig.createApp.interruptAfter).compile.lastOrError
+        config.createAppMonitorConfig.maxAttempts,
+        config.createAppMonitorConfig.interval
+      ).interruptAfter(config.createAppMonitorConfig.interruptAfter).compile.lastOrError
 
       _ <-
         if (!isDone) {
@@ -534,7 +598,7 @@ class GalaxyVmInterpreter[F[_]](
         new RuntimeException("Galaxy app cloud context should be a google project")
       )
       instanceName = InstanceName(s"galaxy-${app.appName.value}")
-      zone = app.appResources.disk.map(_.zone).getOrElse(ZoneName(config.clusterConfig.location.value))
+      zone = app.appResources.disk.map(_.zone).getOrElse(config.defaultZone)
       _ <- computeService
         .deleteInstance(gp, zone, instanceName)
         .void

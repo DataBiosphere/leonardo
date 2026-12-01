@@ -107,10 +107,6 @@ final class LeoPublisher[F[_]](
                 .markPendingCreating(m.appId, None, None, None)
                 .transaction
           }
-        case m: LeoPubsubMessage.StopAppMessage =>
-          appQuery.updateStatus(m.appId, AppStatus.Stopping).transaction
-        case m: LeoPubsubMessage.StartAppMessage =>
-          appQuery.updateStatus(m.appId, AppStatus.Starting).transaction
         case _: LeoPubsubMessage.UpdateDiskMessage =>
           F.unit
         case _: LeoPubsubMessage.UpdateRuntimeMessage =>

@@ -598,27 +598,9 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       hasStopStartPermission = listOfPermissions.toSet.contains(AppAction.StopApp)
       _ <- if (hasStopStartPermission) F.unit else F.raiseError[Unit](ForbiddenError(userInfo.userEmail))
 
-      _ <- F.raiseWhen(appResult.app.appType == AppType.Galaxy)(
+      _ <- F.raiseError[Unit](
         AppStopStartNotSupportedException(cloudContext, appName, appResult.app.appType, ctx.traceId)
       )
-
-      canStop = AppStatus.stoppableStatuses.contains(appResult.app.status)
-      _ <-
-        if (canStop) F.unit
-        else
-          F.raiseError[Unit](
-            AppCannotBeStoppedException(cloudContext, appName, appResult.app.status, ctx.traceId)
-          )
-
-      _ <- appQuery.updateStatus(appResult.app.id, AppStatus.PreStopping).transaction
-      message = StopAppMessage(
-        appResult.app.id,
-        appResult.app.appName,
-        cloudContext.value,
-        Some(ctx.traceId)
-      )
-      _ <- appUsageQuery.recordStop(appResult.app.id, ctx.now)
-      _ <- publisherQueue.offer(message)
     } yield ()
 
   def startApp(userInfo: UserInfo, cloudContext: CloudContext.Gcp, appName: AppName)(implicit
@@ -651,26 +633,9 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       hasStopStartPermission = listOfPermissions.toSet.contains(AppAction.StartApp)
       _ <- if (hasStopStartPermission) F.unit else F.raiseError[Unit](ForbiddenError(userInfo.userEmail))
 
-      _ <- F.raiseWhen(appResult.app.appType == AppType.Galaxy)(
+      _ <- F.raiseError[Unit](
         AppStopStartNotSupportedException(cloudContext, appName, appResult.app.appType, ctx.traceId)
       )
-
-      canStop = AppStatus.startableStatuses.contains(appResult.app.status)
-      _ <-
-        if (canStop) F.unit
-        else
-          F.raiseError[Unit](
-            AppCannotBeStartedException(cloudContext, appName, appResult.app.status, ctx.traceId)
-          )
-
-      _ <- appQuery.updateStatus(appResult.app.id, AppStatus.PreStarting).transaction
-      message = StartAppMessage(
-        appResult.app.id,
-        appResult.app.appName,
-        cloudContext.value,
-        Some(ctx.traceId)
-      )
-      _ <- publisherQueue.offer(message)
     } yield ()
 
   private def getUpdateAppTransaction(appId: AppId, validatedChanges: UpdateAppRequest): F[Unit] = (for {
@@ -1440,26 +1405,6 @@ case class AppDiskNotSupportedException(cloudContext: CloudContext,
 ) extends LeoException(
       s"App ${cloudContext.asStringWithProvider}/${appName.value} of type ${appType} does not support persistent disk. Trace ID: ${traceId.toString}",
       StatusCodes.BadRequest,
-      traceId = Some(traceId)
-    )
-
-case class AppCannotBeStoppedException(cloudContext: CloudContext,
-                                       appName: AppName,
-                                       status: AppStatus,
-                                       traceId: TraceId
-) extends LeoException(
-      s"App ${cloudContext.asStringWithProvider}/${appName.value} cannot be stopped in ${status} status. Trace ID: ${traceId.asString}",
-      StatusCodes.Conflict,
-      traceId = Some(traceId)
-    )
-
-case class AppCannotBeStartedException(cloudContext: CloudContext,
-                                       appName: AppName,
-                                       status: AppStatus,
-                                       traceId: TraceId
-) extends LeoException(
-      s"App ${cloudContext.asStringWithProvider}/${appName.value} cannot be started in ${status} status. Trace ID: ${traceId.asString}",
-      StatusCodes.Conflict,
       traceId = Some(traceId)
     )
 

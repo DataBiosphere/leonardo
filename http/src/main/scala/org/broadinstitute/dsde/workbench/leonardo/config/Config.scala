@@ -41,7 +41,7 @@ import org.broadinstitute.dsde.workbench.leonardo.util.RuntimeInterpreterConfig.
   DataprocInterpreterConfig,
   GceInterpreterConfig
 }
-import org.broadinstitute.dsde.workbench.leonardo.util.{GKEInterpreterConfig, VPCInterpreterConfig}
+import org.broadinstitute.dsde.workbench.leonardo.util.{GalaxyVmInterpreterConfig, VPCInterpreterConfig}
 import org.broadinstitute.dsde.workbench.model.WorkbenchEmail
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.util.toScalaDuration
@@ -916,18 +916,12 @@ object Config {
 
   val appMonitorConfig = config.as[AppMonitorConfig]("pubsub.kubernetes-monitor")
 
-  val gkeInterpConfig =
-    GKEInterpreterConfig(
+  val galaxyVmInterpConfig =
+    GalaxyVmInterpreterConfig(
       applicationConfig.leoUrlBase,
       vpcConfig.networkTag,
-      org.broadinstitute.dsde.workbench.leonardo.http.ConfigReader.appConfig.terraAppSetupChart,
-      gkeIngressConfig,
-      gkeCromwellAppConfig,
-      gkeCustomAppConfig,
-      gkeAllowedAppConfig,
-      appMonitorConfig,
-      gkeClusterConfig,
-      proxyConfig,
+      appMonitorConfig.createApp,
+      ZoneName(gkeClusterConfig.location.value),
       gkeGalaxyDiskConfig,
       galaxyVmConfig
     )
