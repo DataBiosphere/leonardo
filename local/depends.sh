@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build helm-scala-sdk and render configs.
+# Render configs for local development.
 
 # Stop immediately on any non-zero exit codes.
 set -e
@@ -7,7 +7,6 @@ set -e
 export REPO_ROOT="$(git rev-parse --show-toplevel)"
 export LOCAL_DIR="${REPO_ROOT}/local"
 export RENDER_DIR="${REPO_ROOT}/http/src/main/resources/rendered"
-export HELM_BUILD_DIR="${LOCAL_DIR}/helm-scala-sdk/out"
 
 # Try to create a temp dir and prompt the user with a msg
 # if it already exists, then run a function after, if desired.
@@ -55,32 +54,6 @@ ask_and_run() {
 
 	# Run the provided function with the temp dir as an arg.
 	eval "${_func}" "${_tmp_dir}"
-}
-
-# Build the Go helm library locally
-build_helm_golib() {
-	echo \
-"
-########################################
-##### BUILDING THE GO HELM LIBRARY #####
-########################################
-"
-	local _build_dir="${1}"
-
-	# Save current working dir.
-	local _cwd=$(pwd)
-
-	# Build the helm Go library.
-	cd "${LOCAL_DIR}/helm-scala-sdk/helm-go-lib"
-	local _commit=$(git rev-parse --short HEAD)
-	local _branch=$(git branch --show-current)
-	if [ -z "${_branch}" ]; then
-		echo "Building Helm Go library from commit ${_commit}"
-	else
-		echo "Building Helm Go library from branch '${_branch}' (${_commit})"
-	fi
-	go build -o "${_build_dir}/libhelm.dylib" -buildmode=c-shared main.go
-	cd "${_cwd}"
 }
 
 # Pull config files and env vars from k8s and adapt and override them
@@ -238,27 +211,22 @@ render_configs() {
 	} > ${_out_dir}/proxy.env
 }
 
-BUILD_HELM_GOLIB=false
-RENDER_CONFIGS=false
 USE_PROMPT_DEFAULTS=false
 
 HELP_TEXT=$(cat <<EOF
  ${0} [command] [flags]
- Build helm Go library and/or render resources from kubernetes.
+ Render resources from kubernetes.
 
  Commands:
-   helm:    Build the Golang helm library.
-   configs: Render application resource files from kubernetes.
+   configs: Render application resource files from kubernetes (the default).
  Flags:
    -y | --yes:  Use default values instead of prompting for input.
    -h | --help: Print this help message.
  Examples:
-   1. Build the helm Go library and render resources.
+   1. Render resources, with default answers.
       $ ${0} -y
-   2. Only build the helm Go library
-      $ ${0} helm
-   3. Only render resources from kubernetes.
-      $ ${0} render
+   2. Render resources.
+      $ ${0} configs
 EOF
 )
 
@@ -267,31 +235,9 @@ print_help() {
     exit 0
 }
 
-# If no command or flags are specified, ask about everything.
-if [ -z "${1}" ]; then
-	RENDER_CONFIGS=true
-    BUILD_HELM_GOLIB=true
-fi
-
 while [ "${1}" != "" ]; do
     case ${1} in
-		configs)
-			if ${BUILD_HELM_GOLIB}; then
-				echo "Error: You can specify up to one action at a time."
-				print_help
-			fi
-			RENDER_CONFIGS=true
-			USE_PROMPT_DEFAULTS=true # Individual commands default to Y
-			;;
-        helm)
-			if ${RENDER_CONFIGS}; then
-				echo "Error: You can specify up to one action at a time."
-				print_help
-			fi
-            BUILD_HELM_GOLIB=true
-            USE_PROMPT_DEFAULTS=true # Individual commands default to Y
-            ;;
-		-y | --yes)
+		configs | -y | --yes)
 			USE_PROMPT_DEFAULTS=true
 			;;
         -h | --help)
@@ -306,21 +252,6 @@ while [ "${1}" != "" ]; do
     shift
 done
 
-# If no commands were specified but -y|--yes was given,
-# do both helm and config commands, but with default answers.
-if ${USE_PROMPT_DEFAULTS} && ! ${RENDER_CONFIGS} && ! ${BUILD_HELM_GOLIB}; then
-	RENDER_CONFIGS=true
-	BUILD_HELM_GOLIB=true
-fi
-
-if ${RENDER_CONFIGS}; then
-	ask_and_run \
-		"Re-render configs?" "Y" \
-		"render_configs" "${RENDER_DIR}"
-fi
-
-if ${BUILD_HELM_GOLIB}; then
-	ask_and_run \
-		"Rebuild Helm Go library?" "Y" \
-		"build_helm_golib" "${HELM_BUILD_DIR}"
-fi
+ask_and_run \
+	"Re-render configs?" "Y" \
+	"render_configs" "${RENDER_DIR}"

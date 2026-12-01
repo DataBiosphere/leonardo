@@ -96,7 +96,6 @@ The following tools are required to run `leonardo`:
 - [gke-gcloud-auth-plugin](https://cloud.google.com/blog/products/containers-kubernetes/kubectl-auth-changes-in-gke)
 - java
 - sbt
-- go
 
 Please feel free to install each tool individually as you see fit for your environment, or
 you can follow along with this process to get your environment set up.
@@ -132,8 +131,7 @@ across environments thanks to the `Brewfile.lock.json`
   - google-cloud-sdk
   - cloud-sql-proxy
   - sdkman (to support `java` and `sbt` environment management)
-  - go
-
+  
   **NOTE:** If you already have `docker Desktop` installed, you may run into some collisions. You have a couple
   of options:
 
@@ -144,9 +142,6 @@ across environments thanks to the `Brewfile.lock.json`
   **NOTE:** Please note that we lean on `sdkman` to manage our java-based SDKs - specifically `java` and `sbt`.
   If you are managing your own java-based environments in another manner, please feel free to comment out `sdkman`
   before executing the command above.
-
-  **NOTE:** Ensure that you are running go>=1.20 by running. This is needed to compile `helm`
-
 
 - Following the `brew bundle` update, you need to do some environment updating of your dot-files.
   The default MacOS shell uses `zsh` ([short explanation here](https://discussions.apple.com/thread/250722978)).
@@ -164,9 +159,6 @@ across environments thanks to the `Brewfile.lock.json`
 
   # various `leonardo` tool-setup variables
   export VAULT_ADDR="https://clotho.broadinstitute.org:8200"
-  # NOTE: from local/depends.sh - double check variable name: HELM_BUILD_DIR
-  # or is this even needed
-  export HELM_SCALA_SDK_DIR="/Users/pate/workbench/helm-scala-sdk"
 
   # cloud-sql-proxy environment variables
   # feel free to override the defaults
@@ -277,24 +269,10 @@ You must be connected to the VPN to complete the rest of this process.
 
 #### Building local dependencies
 
-Leo needs a copy of the Go Helm library and secrets, files, and env vars stored in k8s.
-
-- To build the Go Helm library and get k8s resources, run:
+Leo needs secrets, files, and env vars stored in k8s. To get them, run:
 
   ```sh
   ./local/depends.sh -y
-  ```
-
-- To only build the Go Helm library, run:
-
-  ```sh
-  ./local/depends.sh helm
-  ```
-
-- To only get k8s resources, run:
-
-  ```sh
-  ./local/depends.sh configs
   ```
 
 #### Overrides
@@ -402,24 +380,6 @@ sudo sh -c "echo '127.0.0.1       local.dsde-dev.broadinstitute.org' >> /etc/hos
   ```shell
   . ./http/src/main/resources/rendered/sbt.env.sh
   ```
-
-#### Architecture issues
-If you get an error like
-```
-Exception in thread "io-compute-6" java.lang.UnsatisfiedLinkError: Unable to load library 'helm':
-...
-(mach-o file, but is an incompatible architecture (have 'arm64', need 'x86_64')),
-...
-```
-You are probably on an M1 (arm64) running an amd64 (x86_64) version of Java. You can verify by first finding and setting your `JAVA_HOME` (e.g. with `which java` or jenv if present) and then checking the output of
-```
-file "${JAVA_HOME}/bin/java
-```
-It should read something like
-```
-/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home/bin/java: Mach-O 64-bit executable arm64
-```
-Note the **Mach-O 64-bit executable arm64**. Otherwise, install an arm64 version of Java and try again. [Adoptium](https://adoptium.net/) should work fine.
 
 #### Verify that local Leo is running
 [Status endpoint:
