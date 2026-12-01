@@ -10,7 +10,6 @@ import org.broadinstitute.dsde.workbench.google2.{
   DeviceName,
   FirewallRuleName,
   KubernetesName,
-  Location,
   MachineTypeName,
   MaxRetries,
   NetworkName,
@@ -45,7 +44,7 @@ import org.broadinstitute.dsde.workbench.leonardo.util.{GalaxyVmInterpreterConfi
 import org.broadinstitute.dsde.workbench.model.WorkbenchEmail
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.util.toScalaDuration
-import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion}
 import org.http4s.Uri
 
 import java.net.URL
@@ -578,50 +577,10 @@ object Config {
   val welderConfig = config.as[WelderConfig]("welder")
   val dbConcurrency = config.as[Long]("mysql.concurrency")
 
-  implicit private val cidrIPReader: ValueReader[CidrIP] = stringValueReader.map(CidrIP)
-  implicit val autopilotReader: ValueReader[AutopilotResource] = ValueReader.relative { config =>
-    AutopilotResource(
-      config.getInt("cpu"),
-      config.getInt("memory"),
-      config.getInt("ephemeral-storage")
-    )
-  }
-  implicit val autopilotConfigReader: ValueReader[AutopilotConfig] = ValueReader.relative { config =>
-    AutopilotConfig(
-      config.as[AutopilotResource]("welder"),
-      config.as[AutopilotResource]("wondershaper")
-    )
-  }
-  implicit private val kubeClusterConfigReader: ValueReader[KubernetesClusterConfig] = ValueReader.relative { config =>
-    KubernetesClusterConfig(
-      config.as[Location]("location"),
-      config.as[RegionName]("region"),
-      config.as[List[CidrIP]]("authorizedNetworks"),
-      config.as[KubernetesClusterVersion]("version"),
-      config.as[FiniteDuration]("nodepoolLockCacheExpiryTime"),
-      config.getInt("nodepoolLockCacheMaxSize"),
-      config.as[AutopilotConfig]("autopilot")
-    )
-  }
-
-  implicit private val ingressConfigReader: ValueReader[KubernetesIngressConfig] = ValueReader.relative { config =>
-    KubernetesIngressConfig(
-      config.as[NamespaceName]("namespace"),
-      config.as[Release]("release"),
-      config.as[ChartName]("chartName"),
-      config.as[ChartVersion]("chartVersion"),
-      config.as[ServiceName]("loadBalancerService"),
-      config.as[List[ValueConfig]]("values")
-    )
-  }
-
   implicit private val namespaceNameSuffixReader: ValueReader[NamespaceNameSuffix] =
     stringValueReader.map(NamespaceNameSuffix)
   implicit private val releaseNameSuffixReader: ValueReader[ReleaseNameSuffix] =
     stringValueReader.map(ReleaseNameSuffix)
-  implicit private val dbPasswordReader: ValueReader[DbPassword] = stringValueReader.map(DbPassword)
-  implicit private val galaxyOrchUrlReader: ValueReader[GalaxyOrchUrl] = stringValueReader.map(GalaxyOrchUrl)
-  implicit private val galaxyDrsUrlReader: ValueReader[GalaxyDrsUrl] = stringValueReader.map(GalaxyDrsUrl)
 
   implicit private val galaxyAppConfigReader: ValueReader[GalaxyAppConfig] = ValueReader.relative { config =>
     GalaxyAppConfig(
@@ -631,10 +590,6 @@ object Config {
       config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
       config.as[List[ServiceConfig]]("services"),
       config.as[ServiceAccountName]("serviceAccountName"),
-      config.as[Boolean]("uninstallKeepHistory"),
-      config.as[DbPassword]("postgres.password"),
-      config.as[GalaxyOrchUrl]("orchUrl"),
-      config.as[GalaxyDrsUrl]("drsUrl"),
       config.as[Int]("minMemoryGb"),
       config.as[Int]("minNumOfCpus"),
       config.as[Boolean]("enabled")
@@ -643,22 +598,17 @@ object Config {
 
   implicit private val appDiskConfigReader: ValueReader[GalaxyDiskConfig] = ValueReader.relative { config =>
     GalaxyDiskConfig(
-      config.as[String]("nfsPersistenceName"),
       config.as[DiskSize]("nfsMinimumDiskSizeGB"),
-      config.as[String]("postgresPersistenceName"),
       config.as[String]("postgresDiskNameSuffix"),
       config.as[DiskSize]("postgresDiskSizeGB"),
       config.as[BlockSize]("postgresDiskBlockSize")
     )
   }
 
-  implicit private val releaseNameReader: ValueReader[Release] = stringValueReader.map(Release)
-  implicit private val namespaceNameReader: ValueReader[NamespaceName] = stringValueReader.map(NamespaceName)
   implicit private val chartNameReader: ValueReader[ChartName] = stringValueReader.map(ChartName)
   implicit private val chartVersionReader: ValueReader[ChartVersion] = stringValueReader.map(ChartVersion)
   implicit private val kubernetesServiceAccountReader: ValueReader[ServiceAccountName] =
     stringValueReader.map(ServiceAccountName)
-  implicit private val valueConfigReader: ValueReader[ValueConfig] = stringValueReader.map(ValueConfig)
 
   implicit private val serviceReader: ValueReader[ServiceConfig] = ValueReader.relative { config =>
     ServiceConfig(
@@ -668,7 +618,6 @@ object Config {
     )
   }
 
-  implicit private val locationValueReader: ValueReader[Location] = stringValueReader.map(Location)
   implicit private val serviceNameValueReader: ValueReader[ServiceName] = stringValueReader.map(s =>
     KubernetesName
       .withValidation(s, ServiceName)
@@ -676,15 +625,11 @@ object Config {
   )
   implicit private val serviceKindValueReader: ValueReader[KubernetesServiceKindName] =
     stringValueReader.map(KubernetesServiceKindName.apply)
-  implicit private val kubernetesClusterVersionReader: ValueReader[KubernetesClusterVersion] =
-    stringValueReader.map(KubernetesClusterVersion)
   implicit private val servicePathReader: ValueReader[ServicePath] =
     stringValueReader.map(ServicePath)
 
-  val gkeClusterConfig = config.as[KubernetesClusterConfig]("gke.cluster")
-  val gkeIngressConfig = config.as[KubernetesIngressConfig]("gke.ingress")
-  val gkeGalaxyAppConfig = config.as[GalaxyAppConfig]("gke.galaxyApp")
-  val gkeGalaxyDiskConfig = config.as[GalaxyDiskConfig]("gke.galaxyDisk")
+  val galaxyAppConfig = config.as[GalaxyAppConfig]("galaxyApp")
+  val galaxyDiskConfig = config.as[GalaxyDiskConfig]("galaxyDisk")
 
   implicit private val leoPubsubMessageSubscriberConfigReader: ValueReader[LeoPubsubMessageSubscriberConfig] =
     ValueReader.relative { config =>
@@ -692,16 +637,13 @@ object Config {
         config.getInt("concurrency"),
         config.as[FiniteDuration]("timeout"),
         config.as[PersistentDiskMonitorConfig]("persistent-disk-monitor"),
-        gkeGalaxyDiskConfig,
-        config.as[FiniteDuration]("gke-cluster-creation-polling-initial-delay")
+        galaxyDiskConfig
       )
     }
 
   val leoKubernetesConfig = LeoKubernetesConfig(
-    gkeClusterConfig,
-    gkeIngressConfig,
-    gkeGalaxyAppConfig,
-    gkeGalaxyDiskConfig,
+    galaxyAppConfig,
+    galaxyDiskConfig,
     ConfigReader.appConfig.persistentDisk,
     galaxyVmConfig
   )
@@ -783,31 +725,13 @@ object Config {
   val leoPubsubMessageSubscriberConfig = config.as[LeoPubsubMessageSubscriberConfig]("pubsub.subscriber")
   val asyncTaskProcessorConfig = config.as[AsyncTaskProcessor.Config]("async-task-processor")
 
-  implicit private val appMonitorConfigReader: ValueReader[AppMonitorConfig] = ValueReader.relative { config =>
-    AppMonitorConfig(
-      config.as[PollMonitorConfig]("createNodepool"),
-      config.as[PollMonitorConfig]("deleteNodepool"),
-      config.as[PollMonitorConfig]("createCluster"),
-      config.as[PollMonitorConfig]("deleteCluster"),
-      config.as[PollMonitorConfig]("createIngress"),
-      config.as[InterruptablePollMonitorConfig]("createApp"),
-      config.as[PollMonitorConfig]("deleteApp"),
-      config.as[PollMonitorConfig]("scalingUpNodepool"),
-      config.as[PollMonitorConfig]("scalingDownNodepool"),
-      config.as[InterruptablePollMonitorConfig]("startApp"),
-      config.as[PollMonitorConfig]("appLiveness")
-    )
-  }
-
-  val appMonitorConfig = config.as[AppMonitorConfig]("pubsub.kubernetes-monitor")
-
   val galaxyVmInterpConfig =
     GalaxyVmInterpreterConfig(
       applicationConfig.leoUrlBase,
       vpcConfig.networkTag,
-      appMonitorConfig.createApp,
-      ZoneName(gkeClusterConfig.location.value),
-      gkeGalaxyDiskConfig,
+      config.as[InterruptablePollMonitorConfig]("pubsub.app-monitor.createApp"),
+      ConfigReader.appConfig.persistentDisk.defaultZone,
+      galaxyDiskConfig,
       galaxyVmConfig
     )
 }

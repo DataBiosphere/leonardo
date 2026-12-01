@@ -14,7 +14,6 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   AppMachineType,
   AppStatus,
   AppType,
-  CloudContext,
   DiskStatus,
   LeoLenses,
   LeonardoTestSuite,

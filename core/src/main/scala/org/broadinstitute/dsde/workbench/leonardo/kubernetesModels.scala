@@ -10,7 +10,6 @@ import org.broadinstitute.dsde.workbench.google2.{KubernetesName, MachineTypeNam
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.model.google.GcsBucketName
 import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
-import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
 
 import java.net.URL
 import java.time.Instant
@@ -21,11 +20,6 @@ object KubernetesNameUtils {
   def getUniqueName[A](apply: String => A): Either[Throwable, A] =
     KubernetesName.withValidation(s"k${UUID.randomUUID().toString.toLowerCase.substring(1)}", apply)
 }
-
-//should be in the format 0.0.0.0/0
-final case class CidrIP(value: String) extends AnyVal
-
-final case class KubernetesClusterVersion(value: String) extends AnyVal
 
 final case class NumNodes(amount: Int) extends AnyVal
 
@@ -127,12 +121,16 @@ object AppType {
 
 final case class AppId(id: Long) extends AnyVal
 final case class AppName(value: String) extends AnyVal
-//These are async from the perspective of Front Leo saving the app record, but both must exist before the helm command is executed
+//These are async from the perspective of Front Leo saving the app record
 final case class AppResources(namespace: NamespaceName,
                               disk: Option[PersistentDisk],
                               services: List[KubernetesService],
                               kubernetesServiceAccountName: Option[ServiceAccountName]
 )
+
+final case class ChartName(asString: String) extends AnyVal
+final case class ChartVersion(asString: String) extends AnyVal
+final case class Release(asString: String) extends AnyVal
 
 final case class Chart(name: ChartName, version: ChartVersion) {
   override def toString: String = s"${name.asString}${Chart.nameVersionSeparator}${version.asString}"
@@ -284,12 +282,9 @@ final case class ServicePath(value: String) extends AnyVal
 
 final case class KubernetesRuntimeConfig(numNodes: NumNodes, machineType: MachineTypeName, autoscalingEnabled: Boolean)
 
-final case class DbPassword(value: String) extends AnyVal
 final case class ReleaseNameSuffix(value: String) extends AnyVal
 final case class NamespaceNameSuffix(value: String) extends AnyVal
 
-final case class GalaxyOrchUrl(value: String) extends AnyVal
-final case class GalaxyDrsUrl(value: String) extends AnyVal
 final case class AppMachineType(memorySizeInGb: Int, numOfCpus: Int)
 final case class KsaName(value: String) extends AnyVal
 sealed trait ComputeClass extends Product with Serializable

@@ -1,7 +1,7 @@
 package org.broadinstitute.dsde.workbench.leonardo.http
 
 import akka.actor.ActorSystem
-import cats.effect.std.{Dispatcher, Queue, Semaphore}
+import cats.effect.std.{Dispatcher, Queue}
 import cats.effect.{Async, Ref, Resource}
 import cats.{Monad, Parallel}
 import com.github.benmanes.caffeine.cache.Caffeine
@@ -15,8 +15,6 @@ import com.comcast.ip4s.{
   IpAddress => Ip4sIpAddress,
   SocketAddress => Ip4sSocketAddress
 }
-import io.kubernetes.client.openapi.ApiClient
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterId
 import org.broadinstitute.dsde.workbench.google2.{GooglePublisher, GoogleSubscriber}
 import org.broadinstitute.dsde.workbench.leonardo.AsyncTaskProcessor.Task
 import org.broadinstitute.dsde.workbench.leonardo.auth.{AuthCacheKey, CloudAuthTokenProvider, SamAuthProvider}
@@ -28,7 +26,6 @@ import org.broadinstitute.dsde.workbench.leonardo.config.Config.{
   dateAccessUpdaterConfig,
   galaxyVmConfig,
   gceConfig,
-  gkeClusterConfig,
   httpSamDaoConfig,
   imageConfig,
   kubernetesDnsCacheConfig,
@@ -47,12 +44,11 @@ import org.broadinstitute.dsde.workbench.leonardo.http.service.{RuntimeServiceCo
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubCodec.leoPubsubMessageDecoder
 import org.broadinstitute.dsde.workbench.leonardo.monitor.{LeoPubsubMessage, UpdateDateAccessedMessage}
 import org.broadinstitute.dsde.workbench.leonardo.util._
-import org.broadinstitute.dsde.workbench.leonardo.{AppAccessScope, KeyLock, LeoPublisher}
+import org.broadinstitute.dsde.workbench.leonardo.{AppAccessScope, LeoPublisher}
 import org.broadinstitute.dsde.workbench.model.{IP, UserInfo}
 import org.broadinstitute.dsde.workbench.oauth2.OpenIDConnectConfiguration
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.broadinstitute.dsde.workbench.util2.messaging.{CloudPublisher, CloudSubscriber, ReceivedMessage}
-import org.broadinstitute.dsp.HelmInterpreter
 import org.http4s.Request
 import org.http4s.client.middleware.{Logger => Http4sLogger, Metrics, Retry, RetryPolicy}
 import org.typelevel.log4cats.{LoggerFactory, StructuredLogger}
@@ -192,15 +188,6 @@ class BaselineDependenciesBuilder {
 
       cloudPublisher <- createCloudPublisher[F]
 
-      underlyingNodepoolLockCache = buildCache[KubernetesClusterId, scalacache.Entry[Semaphore[F]]](
-        gkeClusterConfig.nodepoolLockCacheMaxSize,
-        gkeClusterConfig.nodepoolLockCacheExpiryTime
-      )
-      nodepoolLockCache <- Resource.make(
-        F.delay(CaffeineCache[F, KubernetesClusterId, Semaphore[F]](underlyingNodepoolLockCache))
-      )(_.close)
-      nodepoolLock = KeyLock[F, KubernetesClusterId](nodepoolLockCache)
-
       // Set up PubSub queues
       publisherQueue <- Resource.eval(Queue.bounded[F, LeoPubsubMessage](pubsubConfig.queueSize))
       leoPublisher = new LeoPublisher(publisherQueue, cloudPublisher)
@@ -211,12 +198,6 @@ class BaselineDependenciesBuilder {
       subscriber <- createCloudSubscriber(subscriberQueue)
 
       asyncTasksQueue <- Resource.eval(Queue.bounded[F, Task[F]](asyncTaskProcessorConfig.queueBound))
-
-      // Set up k8s and helm clients
-      underlyingKubeClientCache = buildCache[KubernetesClusterId, scalacache.Entry[ApiClient]](
-        200,
-        2 hours
-      )
 
       underlyingGoogleTokenCache = buildCache[String, scalacache.Entry[(UserInfo, Instant)]](
         proxyConfig.tokenCacheMaxSize,
@@ -254,11 +235,6 @@ class BaselineDependenciesBuilder {
         )
       )
 
-      // Use a low concurrency for helm because it can generate very chatty network traffic
-      // (especially for Galaxy) and cause issues at high concurrency.
-      helmConcurrency <- Resource.eval(Semaphore[F](20L))
-      helmClient = new HelmInterpreter[F](helmConcurrency)
-
       recordMetricsProcesses = List(
         CacheMetrics("authCache").processWithUnderlyingCache(underlyingAuthCache),
         CacheMetrics("petTokenCache")
@@ -270,9 +246,7 @@ class BaselineDependenciesBuilder {
         CacheMetrics("runtimeDnsCache")
           .processWithUnderlyingCache(underlyingRuntimeDnsCache),
         CacheMetrics("kubernetesDnsCache")
-          .processWithUnderlyingCache(underlyingKubernetesDnsCache),
-        CacheMetrics("kubernetesApiClient")
-          .processWithUnderlyingCache(underlyingKubeClientCache)
+          .processWithUnderlyingCache(underlyingKubernetesDnsCache)
       )
 
       runtimeServiceConfig = RuntimeServiceConfig(
@@ -297,7 +271,6 @@ class BaselineDependenciesBuilder {
       dataAccessedUpdater,
       subscriber,
       asyncTasksQueue,
-      nodepoolLock,
       proxyResolver,
       recordMetricsProcesses,
       googleTokenCache,
@@ -306,7 +279,6 @@ class BaselineDependenciesBuilder {
       appDAO,
       runtimeServiceConfig,
       kubernetesDnsCache,
-      helmClient,
       operationFutureCache,
       openTelemetry,
       samService
@@ -494,7 +466,6 @@ final case class BaselineDependencies[F[_]](
   dateAccessedUpdaterQueue: Queue[F, UpdateDateAccessedMessage],
   subscriber: CloudSubscriber[F, LeoPubsubMessage],
   asyncTasksQueue: Queue[F, Task[F]],
-  nodepoolLock: KeyLock[F, KubernetesClusterId],
   proxyResolver: ProxyResolver[F],
   recordMetricsProcesses: List[Stream[F, Unit]],
   googleTokenCache: scalacache.Cache[F, String, (UserInfo, Instant)],
@@ -503,7 +474,6 @@ final case class BaselineDependencies[F[_]](
   appDAO: AppDAO[F],
   runtimeServicesConfig: RuntimeServiceConfig,
   kubernetesDnsCache: KubernetesDnsCache[F],
-  helmClient: HelmInterpreter[F],
   operationFutureCache: Cache[F, Long, OperationFuture[Operation, Operation]],
   openTelemetryMetrics: OpenTelemetryMetrics[F],
   samService: SamService[F]

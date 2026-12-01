@@ -32,7 +32,7 @@ import org.broadinstitute.dsde.workbench.model.google.{
 }
 import org.broadinstitute.dsde.workbench.model.{IP, WorkbenchEmail, WorkbenchUserId}
 import org.broadinstitute.dsde.workbench.util2.InstanceName
-import org.broadinstitute.dsp.ChartName
+import org.broadinstitute.dsde.workbench.leonardo.ChartName
 import org.http4s.Uri
 
 import java.net.URL

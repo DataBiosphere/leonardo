@@ -797,8 +797,7 @@ final case class PersistentDiskMonitorConfig(create: CreateDiskTimeout,
 final case class LeoPubsubMessageSubscriberConfig(concurrency: Int,
                                                   timeout: FiniteDuration,
                                                   persistentDiskMonitorConfig: PersistentDiskMonitorConfig,
-                                                  galaxyDiskConfig: GalaxyDiskConfig,
-                                                  gkeClusterCreationPollingInitialDelay: FiniteDuration
+                                                  galaxyDiskConfig: GalaxyDiskConfig
 )
 
 final case class DiskDetachStatus(disk: Option[Disk], originalDetachTimestampOpt: Option[String])

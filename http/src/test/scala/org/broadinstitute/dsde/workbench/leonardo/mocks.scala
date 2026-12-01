@@ -4,7 +4,6 @@ import akka.http.scaladsl.model.StatusCodes
 import cats.data.NonEmptyList
 import cats.effect.IO
 import cats.mtl.Ask
-import cats.syntax.all._
 import com.google.api.gax.longrunning.OperationFuture
 import com.google.auth.Credentials
 import com.google.cloud.compute.v1.Operation
@@ -12,13 +11,9 @@ import com.google.cloud.storage.Blob
 import com.google.cloud.storage.Storage.{BlobGetOption, BucketSourceOption}
 import fs2.Stream
 import io.circe.Decoder
-import io.kubernetes.client.openapi.models.{V1ObjectMeta, V1PersistentVolumeClaim}
 import org.broadinstitute.dsde.workbench.RetryConfig
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterId
-import org.broadinstitute.dsde.workbench.google2.KubernetesModels.{KubernetesNamespace, KubernetesPodStatus, PodStatus}
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.PodName
 import org.broadinstitute.dsde.workbench.google2.mock.BaseFakeGoogleStorage
-import org.broadinstitute.dsde.workbench.google2.{GKEModels, GcsBlobName, GetMetadataResponse, KubernetesModels, PvName}
+import org.broadinstitute.dsde.workbench.google2.{GcsBlobName, GetMetadataResponse}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.{AppSamResourceId, WorkspaceResourceSamResourceId}
 import org.broadinstitute.dsde.workbench.leonardo.dao.sam.{SamException, SamService}
@@ -27,7 +22,6 @@ import org.broadinstitute.dsde.workbench.leonardo.util._
 import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProject}
 import org.broadinstitute.dsde.workbench.model.{TraceId, UserInfo, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.util2.messaging.{CloudSubscriber, ReceivedMessage}
-import org.broadinstitute.dsp.Release
 
 object FakeGoogleStorageService extends BaseFakeGoogleStorage {
   override def getObjectMetadata(bucketName: GcsBucketName,
@@ -193,38 +187,6 @@ class BaseMockRuntimeAlgebra extends RuntimeAlgebra[IO] {
 }
 
 object MockRuntimeAlgebra extends BaseMockRuntimeAlgebra
-
-class MockKubernetesService(podStatus: PodStatus = PodStatus.Running, appRelease: List[Release] = List.empty)
-    extends org.broadinstitute.dsde.workbench.google2.mock.MockKubernetesService {
-  override def listPodStatus(clusterId: GKEModels.KubernetesClusterId, namespace: KubernetesModels.KubernetesNamespace)(
-    implicit ev: Ask[IO, TraceId]
-  ): IO[List[KubernetesModels.KubernetesPodStatus]] =
-    IO(List(KubernetesPodStatus.apply(PodName("test"), podStatus)))
-
-  override def listPersistentVolumeClaims(clusterId: KubernetesClusterId, namespace: KubernetesNamespace)(implicit
-    ev: Ask[IO, TraceId]
-  ): IO[List[V1PersistentVolumeClaim]] =
-    appRelease.flatTraverse { r =>
-      val nfcMetadata = new V1ObjectMeta()
-      nfcMetadata.setName(s"${r.asString}-galaxy-galaxy-pvc")
-      nfcMetadata.setUid(s"nfs-pvc-id1")
-      val nfsPvc = new io.kubernetes.client.openapi.models.V1PersistentVolumeClaim()
-      nfsPvc.setMetadata(nfcMetadata)
-
-      val cvmfsMetadata = new V1ObjectMeta()
-      cvmfsMetadata.setName(s"cvmfs-alien-cache")
-      cvmfsMetadata.setUid(s"cvmfs-pvc-id1")
-      val cvmfsPvc = new io.kubernetes.client.openapi.models.V1PersistentVolumeClaim()
-      cvmfsPvc.setMetadata(cvmfsMetadata)
-
-      IO.pure(
-        List(nfsPvc, cvmfsPvc)
-      )
-    }
-
-  override def deletePv(clusterId: KubernetesClusterId, pv: PvName)(implicit ev: Ask[IO, TraceId]): IO[Unit] =
-    IO.unit
-}
 
 class MockGalaxyVmAlgebra extends GalaxyVmAlgebra[IO] {
   override def createAndPollApp(params: CreateAppParams)(implicit ev: Ask[IO, AppContext]): IO[Unit] = IO.unit

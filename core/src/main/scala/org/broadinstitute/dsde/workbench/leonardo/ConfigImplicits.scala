@@ -4,7 +4,7 @@ import pureconfig.ConfigReader
 import cats.syntax.all._
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
 import org.broadinstitute.dsde.workbench.google2.ZoneName
-import org.broadinstitute.dsp.{ChartName, ChartVersion}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion}
 import pureconfig.error.ExceptionThrown
 
 import java.nio.file.{Path, Paths}
@@ -25,9 +25,6 @@ object ConfigImplicits {
     ConfigReader.intConfigReader.map(s => DiskSize(s))
   implicit val blockSizeConfigReader: ConfigReader[BlockSize] =
     ConfigReader.intConfigReader.map(s => BlockSize(s))
-
-  implicit val cidrIpConfigReader: ConfigReader[CidrIP] =
-    ConfigReader.stringConfigReader.map(s => CidrIP(s))
 
   implicit val appTypeConfigReader: ConfigReader[AppType] =
     ConfigReader.stringConfigReader.emap(s =>

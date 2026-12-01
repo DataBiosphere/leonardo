@@ -19,7 +19,7 @@ import org.broadinstitute.dsde.workbench.leonardo.{
 }
 import org.broadinstitute.dsde.workbench.google2.RegionName
 import org.broadinstitute.dsde.workbench.model.google.GcsBucketName
-import org.broadinstitute.dsp.ChartName
+import org.broadinstitute.dsde.workbench.leonardo.ChartName
 
 import java.net.URL
 

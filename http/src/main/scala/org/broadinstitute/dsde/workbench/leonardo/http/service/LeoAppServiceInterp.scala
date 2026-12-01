@@ -39,7 +39,7 @@ import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubMessage
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.model.{TraceId, UserInfo, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
-import org.broadinstitute.dsp.{ChartVersion, Release}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartVersion, Release}
 import org.typelevel.log4cats.StructuredLogger
 
 import java.time.Instant
@@ -290,8 +290,6 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       hasDeletePermission = listOfPermissions.toSet.contains(AppAction.DeleteApp)
       _ <- if (hasDeletePermission) F.unit else F.raiseError[Unit](ForbiddenError(userInfo.userEmail))
 
-      // Galaxy is the only app that has custom deletion logic that requires `helm uninstall`. For all other apps, we'll
-      // delete namespace during app deletion instead, which doesn't require app to be `RUNNING` in order to delete
       canDelete = checkIfCanBeDeleted(appResult.appType, appResult.status)
       _ <- F.fromEither(
         canDelete.leftMap(s => AppCannotBeDeletedException(cloudContext, appName, appResult.status, ctx.traceId, s))
@@ -300,7 +298,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       // Get the disk to delete if specified
       diskOpt = if (deleteDisk) appResult.appResources.disk.map(_.id) else None
 
-      // If the app status is Error, we can assume that the underlying app/nodepool
+      // If the app status is Error, we can assume that the underlying app/VM
       // has already been deleted. So we just transition the app to Deleted status
       // without sending a message to Back Leo.
       //
@@ -934,9 +932,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
 }
 
 object LeoAppServiceInterp {
-  case class LeoKubernetesConfig(clusterConfig: KubernetesClusterConfig,
-                                 ingressConfig: KubernetesIngressConfig,
-                                 galaxyAppConfig: GalaxyAppConfig,
+  case class LeoKubernetesConfig(galaxyAppConfig: GalaxyAppConfig,
                                  galaxyDiskConfig: GalaxyDiskConfig,
                                  diskConfig: PersistentDiskConfig,
                                  galaxyVmConfig: GalaxyVmConfig

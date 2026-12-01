@@ -1,9 +1,7 @@
 package org.broadinstitute.dsde.workbench.leonardo
 package config
 
-final case class GalaxyDiskConfig(nfsPersistenceName: String,
-                                  nfsMinimumDiskSizeGB: DiskSize,
-                                  postgresPersistenceName: String,
+final case class GalaxyDiskConfig(nfsMinimumDiskSizeGB: DiskSize,
                                   postgresDiskNameSuffix: String,
                                   postgresDiskSizeGB: DiskSize,
                                   postgresDiskBlockSize: BlockSize

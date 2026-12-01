@@ -1,8 +1,7 @@
 package org.broadinstitute.dsde.workbench.leonardo.model
 
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
-import org.broadinstitute.dsde.workbench.google2.{NetworkName, SubnetworkName}
-import org.broadinstitute.dsde.workbench.leonardo.CommonTestData.{proxyUrlBase, workspaceId}
+import org.broadinstitute.dsde.workbench.leonardo.CommonTestData.proxyUrlBase
 import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{makeService, serviceKind, testApp}
 import org.broadinstitute.dsde.workbench.leonardo.{
   Chart,
@@ -13,8 +12,7 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   ServiceId,
   ServicePath
 }
-import org.broadinstitute.dsde.workbench.model.IP
-import org.broadinstitute.dsp.{ChartName, ChartVersion}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion}
 import org.scalatest.flatspec.AnyFlatSpecLike
 
 import java.net.URL

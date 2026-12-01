@@ -4,12 +4,8 @@ import akka.actor.ActorSystem
 import cats.Parallel
 import cats.effect._
 import cats.effect.std.{Queue, Semaphore}
-import com.github.benmanes.caffeine.cache.Caffeine
-import com.google.api.services.container.ContainerScopes
-import com.google.auth.oauth2.GoogleCredentials
 import fs2.Stream
 import fs2.io.file.Files
-import io.kubernetes.client.openapi.ApiClient
 import org.broadinstitute.dsde.workbench.google.GoogleCredentialModes.Json
 import org.broadinstitute.dsde.workbench.google.{
   GoogleProjectDAO,
@@ -17,19 +13,16 @@ import org.broadinstitute.dsde.workbench.google.{
   HttpGoogleIamDAO,
   HttpGoogleProjectDAO
 }
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterId
 import org.broadinstitute.dsde.workbench.google2.util.RetryPredicates
 import org.broadinstitute.dsde.workbench.google2.{
   credentialResource,
-  GKEService,
   GoogleComputeService,
   GoogleDataprocService,
   GoogleDiskService,
   GooglePublisher,
   GoogleResourceService,
   GoogleStorageService,
-  GoogleSubscriber,
-  KubernetesService
+  GoogleSubscriber
 }
 import org.broadinstitute.dsde.workbench.leonardo.config.Config._
 import org.broadinstitute.dsde.workbench.leonardo.dao.ToolDAO
@@ -45,11 +38,8 @@ import org.broadinstitute.dsde.workbench.leonardo.{googleDataprocRetryPolicy, Cl
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.broadinstitute.dsde.workbench.util2.messaging.{CloudPublisher, CloudSubscriber, ReceivedMessage}
 import org.typelevel.log4cats.StructuredLogger
-import scalacache.caffeine.CaffeineCache
 
-import java.util.concurrent.TimeUnit
 import scala.concurrent.ExecutionContext
-import scala.concurrent.duration.{DurationInt, FiniteDuration}
 import scala.jdk.CollectionConverters._
 
 class GcpDependencyBuilder extends CloudDependenciesBuilder {
@@ -106,16 +96,6 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
 
     } yield gcpOnlyServicesRegistry
 
-  private def buildCache[K, V](maxSize: Int,
-                               expiresIn: FiniteDuration
-  ): com.github.benmanes.caffeine.cache.Cache[K, V] =
-    Caffeine
-      .newBuilder()
-      .maximumSize(maxSize)
-      .expireAfterWrite(expiresIn.toSeconds, TimeUnit.SECONDS)
-      .recordStats()
-      .build[K, V]()
-
   /***
    * Create GCP dependencies that a require for GCP only functionality.
    * These are the first of instances (leafs) in the dependency graph.
@@ -135,7 +115,6 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
       semaphore <- Resource.eval(Semaphore[F](applicationConfig.concurrency))
       credential <- credentialResource(applicationConfig.leoServiceAccountJsonFile.toString)
       scopedCredential = credential.createScoped(Seq("https://www.googleapis.com/auth/compute").asJava)
-      kubernetesScopedCredential = credential.createScoped(Seq(ContainerScopes.CLOUD_PLATFORM).asJava)
       credentialJson <- Resource.eval(
         readFileToString(applicationConfig.leoServiceAccountJsonFile)
       )
@@ -155,7 +134,6 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
         .resource[F](applicationConfig.leoServiceAccountJsonFile.toString, Some(semaphore))
       googlePublisher <- GooglePublisher.cloudPublisherResource[F](publisherConfig)
       cryptoMiningUserPublisher <- GooglePublisher.cloudPublisherResource[F](cryptominingTopicPublisherConfig)
-      gkeService <- GKEService.resource(applicationConfig.leoServiceAccountJsonFile, semaphore)
 
       // Retry 400 responses from Google, as those can occur when resources aren't ready yet
       // (e.g. if the subnet isn't ready when creating an instance).
@@ -186,17 +164,6 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
 
       vpcInterp = new VPCInterpreter(vpcInterpreterConfig, googleResourceService, googleComputeService)
 
-      // Set up k8s and helm clients
-      underlyingKubeClientCache = buildCache[KubernetesClusterId, scalacache.Entry[ApiClient]](
-        200,
-        2 hours
-      )
-      kubeCache <- Resource.make(F.delay(CaffeineCache[F, KubernetesClusterId, ApiClient](underlyingKubeClientCache)))(
-        _.close
-      )
-      kubeService <- org.broadinstitute.dsde.workbench.google2.KubernetesService
-        .resource(applicationConfig.leoServiceAccountJsonFile, gkeService, kubeCache)
-
       nonLeoMessageSubscriberQueue <- Resource.eval(
         Queue.bounded[F, ReceivedMessage[NonLeoMessage]](pubsubConfig.queueSize)
       )
@@ -213,15 +180,12 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
       googleIamDAO,
       dataprocService,
       baselineDependencies.kubernetesDnsCache, // Assuming kubernetesDnsCache is provided as a parameter
-      gkeService,
       openTelemetry, // Assuming openTelemetry is provided as a parameter
-      kubernetesScopedCredential,
       googleOauth2DAO,
       googleDiskService,
       googleProjectDAO,
       bucketHelper,
       vpcInterp,
-      kubeService,
       nonLeoMessageSubscriber
     )
 
@@ -380,14 +344,11 @@ final case class GcpDependencies[F[_]](
   googleIamDAO: HttpGoogleIamDAO,
   googleDataproc: GoogleDataprocService[F],
   kubernetesDnsCache: KubernetesDnsCache[F],
-  gkeService: GKEService[F],
   openTelemetryMetrics: OpenTelemetryMetrics[F],
-  credentials: GoogleCredentials,
   googleOauth2DAO: GoogleOAuth2Service[F],
   googleDiskService: GoogleDiskService[F],
   googleProjectDAO: GoogleProjectDAO,
   bucketHelper: BucketHelper[F],
   vpcInterp: VPCInterpreter[F],
-  kubeService: KubernetesService[F],
   nonLeoMessageSubscriber: CloudSubscriber[F, NonLeoMessage]
 )

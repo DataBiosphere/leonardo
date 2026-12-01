@@ -4,7 +4,7 @@ import org.broadinstitute.dsde.workbench.google2.{KubernetesSerializableName, Ma
 import KubernetesSerializableName.ServiceAccountName
 import org.broadinstitute.dsde.workbench.leonardo.CustomImage.GceCustomImage
 import org.broadinstitute.dsde.workbench.leonardo._
-import org.broadinstitute.dsp.{ChartName, ChartVersion}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion}
 
 final case class GalaxyAppConfig(releaseNameSuffix: ReleaseNameSuffix,
                                  chartName: ChartName,
@@ -12,10 +12,6 @@ final case class GalaxyAppConfig(releaseNameSuffix: ReleaseNameSuffix,
                                  namespaceNameSuffix: NamespaceNameSuffix,
                                  services: List[ServiceConfig],
                                  serviceAccountName: ServiceAccountName,
-                                 uninstallKeepHistory: Boolean,
-                                 postgresPassword: DbPassword,
-                                 orchUrl: GalaxyOrchUrl,
-                                 drsUrl: GalaxyDrsUrl,
                                  minMemoryGb: Int,
                                  minNumOfCpus: Int,
                                  enabled: Boolean

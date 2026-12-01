@@ -6,19 +6,15 @@ import cats.effect.std.Queue
 import cats.effect.unsafe.implicits.global
 import cats.effect.{IO, Resource}
 import com.google.api.gax.longrunning.OperationFuture
-import com.google.auth.oauth2.GoogleCredentials
 import com.google.cloud.compute.v1.Operation
 import fs2.Stream
 import org.broadinstitute.dsde.workbench.google.{GoogleProjectDAO, HttpGoogleDirectoryDAO, HttpGoogleIamDAO}
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterId
 import org.broadinstitute.dsde.workbench.google2.{
-  GKEService,
   GoogleComputeService,
   GoogleDataprocService,
   GoogleDiskService,
   GoogleResourceService,
-  GoogleStorageService,
-  KubernetesService
+  GoogleStorageService
 }
 import org.broadinstitute.dsde.workbench.leonardo.AsyncTaskProcessor.Task
 import org.broadinstitute.dsde.workbench.leonardo.auth.SamAuthProvider
@@ -30,12 +26,11 @@ import org.broadinstitute.dsde.workbench.leonardo.dns.{KubernetesDnsCache, Proxy
 import org.broadinstitute.dsde.workbench.leonardo.http.service._
 import org.broadinstitute.dsde.workbench.leonardo.monitor._
 import org.broadinstitute.dsde.workbench.leonardo.util._
-import org.broadinstitute.dsde.workbench.leonardo.{AppAccessScope, CloudService, KeyLock, LeoPublisher}
+import org.broadinstitute.dsde.workbench.leonardo.{AppAccessScope, CloudService, LeoPublisher}
 import org.broadinstitute.dsde.workbench.model.UserInfo
 import org.broadinstitute.dsde.workbench.oauth2.OpenIDConnectConfiguration
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.broadinstitute.dsde.workbench.util2.messaging.{CloudPublisher, CloudSubscriber}
-import org.broadinstitute.dsp.HelmInterpreter
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{doReturn, spy, when}
 import org.scalatest.BeforeAndAfterEach
@@ -127,7 +122,6 @@ class GcpDependenciesBuilderSpec
       mock[Queue[IO, UpdateDateAccessedMessage]],
       mock[CloudSubscriber[IO, LeoPubsubMessage]],
       mock[Queue[IO, Task[IO]]],
-      mock[KeyLock[IO, KubernetesClusterId]],
       mock[ProxyResolver[IO]],
       List.empty,
       mock[Cache[IO, String, (UserInfo, Instant)]],
@@ -136,7 +130,6 @@ class GcpDependenciesBuilderSpec
       mock[AppDAO[IO]],
       mock[RuntimeServiceConfig],
       mock[KubernetesDnsCache[IO]],
-      mock[HelmInterpreter[IO]],
       mock[Cache[IO, Long, OperationFuture[Operation, Operation]]],
       mock[OpenTelemetryMetrics[IO]],
       mock[SamService[IO]]
@@ -169,15 +162,12 @@ class GcpDependenciesBuilderSpec
       mock[HttpGoogleIamDAO],
       mock[GoogleDataprocService[IO]],
       mock[KubernetesDnsCache[IO]],
-      mock[GKEService[IO]],
       mock[OpenTelemetryMetrics[IO]],
-      mock[GoogleCredentials],
       mock[GoogleOAuth2Service[IO]],
       mock[GoogleDiskService[IO]],
       mock[GoogleProjectDAO],
       mock[BucketHelper[IO]],
       mock[VPCInterpreter[IO]],
-      mock[KubernetesService[IO]],
       nonLeoSubscriberMock
     )
   }

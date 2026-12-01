@@ -1050,7 +1050,7 @@ class LeoPubsubMessageSubscriber[F[_]](
           }
         } yield res
       }
-      // The app must be deleted before the nodepool and disk, to future proof against the app potentially flushing the postgres db somewhere
+      // The app must be deleted before the disk, to future proof against the app potentially flushing the postgres db somewhere
       task = for {
         postgresDiskOpt <- getPostgresDiskOp
 
@@ -1082,7 +1082,7 @@ class LeoPubsubMessageSubscriber[F[_]](
 
         // detach/delete disk when we need to delete disk
         _ <- msg.diskId.traverse_ { diskId =>
-          // we now use the detach timestamp recorded prior to helm uninstall so we can observe when galaxy actually 'detaches' the disk from google's perspective
+          // we now use the detach timestamp recorded before the VM is deleted so we can observe when galaxy actually 'detaches' the disk from google's perspective
           val getPostgresDisk = getPostgresDiskOp
           val getDataDisk = dbApp.appResources.disk.flatTraverse { d =>
             getGoogleDiskServiceFromRegistry()

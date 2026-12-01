@@ -8,15 +8,12 @@ import cats.effect.std.Queue
 import cats.mtl.Ask
 import com.google.cloud.compute.v1.MachineType
 import fs2.Pipe
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceAccountName
 import org.broadinstitute.dsde.workbench.google2.mock.FakeGoogleComputeService
 import org.broadinstitute.dsde.workbench.google2.{DiskName, MachineTypeName, ZoneName}
 import org.broadinstitute.dsde.workbench.leonardo.AppRestore.{GalaxyRestore, Other}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
-import org.broadinstitute.dsde.workbench.leonardo.auth.AllowlistAuthProvider
-import org.broadinstitute.dsde.workbench.leonardo.config.Config.leoKubernetesConfig
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao.sam.SamService
 import org.broadinstitute.dsde.workbench.leonardo.db._
@@ -27,7 +24,7 @@ import org.broadinstitute.dsde.workbench.leonardo.util.QueueFactory
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.model.{TraceId, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.util2.messaging.CloudPublisher
-import org.broadinstitute.dsp.{ChartName, ChartVersion}
+import org.broadinstitute.dsde.workbench.leonardo.ChartVersion
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{verify, when}
 import org.scalatest.Assertion
@@ -368,7 +365,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
-    // Set the app status and nodepool status to Running
+    // Set the app status to Running
     dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     // Call deleteApp
@@ -676,7 +673,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
-    // Set the app status to Error, nodepool status to Running, and the disk status to Deleted to
+    // Set the app status to Error and the disk status to Deleted to
     // simulate an error during app creation.
     // Note: if an app with a newly-created disk errors out, Leo will delete the disk along with the app.
     dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Error))
@@ -982,7 +979,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
 
-  it should "V1 GCP - deleteAppRecords delete an app, nodepool and cluster in DB and records AppUsage stopTime" in isolatedDbTest {
+  it should "V1 GCP - deleteAppRecords delete an app in DB and records AppUsage stopTime" in isolatedDbTest {
 
     val publisherQueue = QueueFactory.makePublisherQueue()
     val kubeServiceInterp = makeInterp(publisherQueue)
@@ -1000,7 +997,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     val appResultPreStatusUpdate = dbFutureValue {
       appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName)
     }
-    // Set the cluster, app, and nodepool to running and start tracking the usage
+    // Set the app to running and start tracking the usage
     dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     val res = for {

@@ -15,7 +15,7 @@ import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubMessage.Delet
 import org.broadinstitute.dsde.workbench.leonardo.{AppContext, AppId, AppName, AppStatus, CloudContext, SamResourceId}
 import org.broadinstitute.dsde.workbench.model.{TraceId, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
-import org.broadinstitute.dsp.ChartName
+import org.broadinstitute.dsde.workbench.leonardo.ChartName
 import org.typelevel.log4cats.StructuredLogger
 
 import java.time.Instant

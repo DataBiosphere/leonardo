@@ -10,7 +10,7 @@ import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
 import org.broadinstitute.dsde.workbench.leonardo.http.{CreateAppRequest, GetAppResponse, ListAppResponse}
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
-import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion, Release}
 
 import java.util.UUID
 

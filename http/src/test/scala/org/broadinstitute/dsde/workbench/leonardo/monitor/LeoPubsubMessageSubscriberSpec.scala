@@ -3,7 +3,6 @@ package monitor
 
 import akka.actor.ActorSystem
 import akka.testkit.TestKit
-import cats.data.Kleisli
 import cats.effect.IO
 import cats.effect.std.Queue
 import cats.mtl.Ask
@@ -15,19 +14,14 @@ import com.google.protobuf.Timestamp
 import fs2.Stream
 import org.broadinstitute.dsde.workbench.google.GoogleStorageDAO
 import org.broadinstitute.dsde.workbench.google.mock._
-import org.broadinstitute.dsde.workbench.google2.KubernetesModels.PodStatus
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceAccountName
-import org.broadinstitute.dsde.workbench.google2.mock.{MockKubernetesService => _, _}
+import org.broadinstitute.dsde.workbench.google2.mock._
 import org.broadinstitute.dsde.workbench.google2.{
   DiskName,
-  GKEModels,
   GoogleComputeService,
   GoogleDiskService,
   GoogleStorageService,
-  KubernetesModels,
   MachineTypeName,
-  NetworkName,
-  SubnetworkName,
   ZoneName
 }
 import org.broadinstitute.dsde.workbench.util2.InstanceName
@@ -49,8 +43,6 @@ import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProj
 import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.broadinstitute.dsde.workbench.util2.messaging.{AckHandler, CloudSubscriber, ReceivedMessage}
-import org.broadinstitute.dsp._
-import org.broadinstitute.dsp.mocks.MockHelm
 import org.mockito.ArgumentMatchers.{any, anyBoolean, startsWith}
 import org.mockito.Mockito._
 import org.scalatest.BeforeAndAfterEach
@@ -61,7 +53,6 @@ import org.scalatestplus.mockito.MockitoSugar
 import scalacache.caffeine.CaffeineCache
 
 import java.time.Instant
-import java.util.UUID
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 import scala.concurrent.duration._
@@ -1231,69 +1222,6 @@ class LeoPubsubMessageSubscriberSpec
     verify(mockAckConsumer, times(1)).ack()
   }
 
-  it should "be able to create app with a pre-created nodepool" in isolatedDbTest {
-    val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val cloudContext1 = makeCloudContext(1)
-    val makeApp1 = makeApp(1, cloudContext1)
-    val savedApp1 = makeApp1
-      .copy(appResources =
-        makeApp1.appResources.copy(
-          disk = Some(disk),
-          services = List(makeService(1), makeService(2)),
-          kubernetesServiceAccountName = Some(ServiceAccountName("gxy-ksa"))
-        )
-      )
-      .save()
-
-    val assertions = for {
-      getAppOpt <- appQuery
-        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
-        .transaction
-      getApp = getAppOpt.get
-      getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
-      getDisk = getDiskOpt.get
-    } yield {
-      getApp.errors shouldBe List()
-      getApp.status shouldBe AppStatus.Running
-      getApp.appResources.kubernetesServiceAccountName shouldBe Some(
-        ServiceAccountName("gxy-ksa")
-      )
-      getDisk.status shouldBe DiskStatus.Ready
-    }
-
-    val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    implicit val galaxyVmAlg = makeGalaxyVmInterp()
-    implicit val googleDiskService = MockGoogleDiskService
-
-    val leoSubscriber =
-      makeLeoSubscriber(asyncTaskQueue = queue, galaxyVmAlg = galaxyVmAlg)
-
-    val res =
-      for {
-        tr <- traceId.ask[TraceId]
-        msg = CreateAppMessage(
-          cloudContext1.value,
-          savedApp1.id,
-          savedApp1.appName,
-          Some(disk.id),
-          Map.empty,
-          AppType.Galaxy,
-          savedApp1.appResources.namespace,
-          Some(AppMachineType(5, 4)),
-          Some(tr),
-          false,
-          Some(GcsBucketName("fc-bucket"))
-        )
-        asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
-        _ <- leoSubscriber.handleCreateAppMessage(msg)
-        _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
-      } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    assertions.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
   it should "clean-up google resources on error" in isolatedDbTest {
     val cloudContext1 = makeCloudContext(1)
 
@@ -1660,8 +1588,7 @@ class LeoPubsubMessageSubscriberSpec
       LeoPubsubMessageSubscriberConfig(1,
                                        30 seconds,
                                        Config.leoPubsubMessageSubscriberConfig.persistentDiskMonitorConfig,
-                                       Config.leoPubsubMessageSubscriberConfig.galaxyDiskConfig,
-                                       1 seconds
+                                       Config.leoPubsubMessageSubscriberConfig.galaxyDiskConfig
       ),
       cloudSubscriber,
       asyncTaskQueue,

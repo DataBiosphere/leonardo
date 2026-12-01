@@ -16,7 +16,7 @@ import org.broadinstitute.dsde.workbench.leonardo.model.LeoException
 import org.broadinstitute.dsde.workbench.leonardo.monitor.AppToAutoDelete
 import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProject}
 import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
-import org.broadinstitute.dsp.Release
+import org.broadinstitute.dsde.workbench.leonardo.Release
 import org.http4s.Uri
 import slick.lifted.Tag
 
