@@ -16,7 +16,6 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   RuntimeConfig,
   RuntimeName
 }
-import org.broadinstitute.dsde.workbench.model.IP
 import org.broadinstitute.dsde.workbench.model.google.ServiceAccountKeyId
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.time.{Seconds, Span}
@@ -82,22 +81,16 @@ trait TestComponent extends LeonardoTestSuite with ScalaFutures with GcsPathUtil
       .toOption
       .get
 
-  // NODEPOOL and KUBERNETES_CLUSTER only hold rows for apps created before APP.hostIp and APP.machineType existed
-  private def truncateAll: DBIO[Int] =
-    testDbRef.dataAccess.truncateAll andThen
-      sqlu"DELETE FROM NODEPOOL" andThen
-      sqlu"DELETE FROM KUBERNETES_CLUSTER"
-
   // clean up after tests
   // Only use this if the test involves DB access
   def isolatedDbTest[T](testCode: => T): T =
     try {
-      dbFutureValue(truncateAll)
+      dbFutureValue(testDbRef.dataAccess.truncateAll)
       testCode
     } catch {
       case t: Throwable => t.printStackTrace(); throw t
     } finally
-      dbFutureValue(truncateAll)
+      dbFutureValue(testDbRef.dataAccess.truncateAll)
 
   protected def getClusterId(getClusterIdRequest: GetClusterKey): Long =
     getClusterId(getClusterIdRequest.cloudContext, getClusterIdRequest.clusterName, getClusterIdRequest.destroyedDate)
@@ -190,42 +183,6 @@ trait TestComponent extends LeonardoTestSuite with ScalaFutures with GcsPathUtil
   }
 
   implicit class AppExtension(a: App) {
-
-    /**
-     * Saves the app the way Leo did before APP.hostIp and APP.machineType existed: with a KUBERNETES_CLUSTER and
-     * NODEPOOL row holding the VM IP and machine type, then backfilled like the 20261201 changeset.
-     */
-    def saveOldStyle(hostIp: Option[IP]): App = {
-      val saved = save()
-      val CloudContext.Gcp(project) = a.cloudContext
-      val machineType = a.machineType.map(_.value).getOrElse("n1-standard-4")
-      dbFutureValue {
-        for {
-          _ <- sqlu"""INSERT INTO KUBERNETES_CLUSTER
-                      (cloudProvider, cloudContext, clusterName, location, region, status, creator, createdDate,
-                       destroyedDate, dateAccessed, ingressChart, loadBalancerIp)
-                      VALUES ('GCP', ${project.value}, ${s"cluster${saved.id.id}"}, 'us-central1-a', 'us-central1',
-                              'RUNNING', ${a.auditInfo.creator.value}, NOW(6), '1970-01-01 00:00:01', NOW(6),
-                              'dummyChartName-x.y.z', ${hostIp.map(_.asString)})"""
-          clusterId <- sql"SELECT LAST_INSERT_ID()".as[Long].head
-          _ <- sqlu"""INSERT INTO NODEPOOL
-                      (clusterId, nodepoolName, status, creator, createdDate, destroyedDate, machineType, numNodes,
-                       autoscalingEnabled, isDefault)
-                      VALUES ($clusterId, ${s"nodepool${saved.id.id}"}, 'RUNNING', ${a.auditInfo.creator.value}, NOW(6),
-                              '1970-01-01 00:00:01', $machineType, 1, false, false)"""
-          nodepoolId <- sql"SELECT LAST_INSERT_ID()".as[Long].head
-          _ <- sqlu"""UPDATE APP SET nodepoolId = $nodepoolId, machineType = NULL, hostIp = NULL
-                      WHERE id = ${saved.id.id}"""
-          // Same statement as the lbaldo_20261201_backfill_app_host_ip_machine_type changeset
-          _ <- sqlu"""UPDATE APP a
-                      JOIN NODEPOOL np ON a.nodepoolId = np.id
-                      JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
-                      SET a.hostIp = kc.loadBalancerIp, a.machineType = np.machineType
-                      WHERE a.machineType IS NULL"""
-        } yield ()
-      }
-      saved.copy(hostIp = hostIp)
-    }
 
     def save(): App =
       dbFutureValue {

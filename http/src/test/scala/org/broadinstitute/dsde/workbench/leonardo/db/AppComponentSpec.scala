@@ -56,31 +56,6 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     cols shouldBe ((Some(savedCloudContext.cloudProvider), Some(savedCloudContext.asCloudContextDb)))
   }
 
-  it should "backfill the app cloud context from the placeholder cluster row" in isolatedDbTest {
-    val savedCloudContext = makeCloudContext(1)
-    val savedApp = makeApp(1, savedCloudContext).saveOldStyle(None)
-    dbFutureValue(
-      appQuery
-        .getByIdQuery(savedApp.id)
-        .map(a => (a.cloudProvider, a.cloudContextDb))
-        .update((Option.empty[CloudProvider], Option.empty[CloudContextDb]))
-    )
-
-    // Same statement as the lbaldo_20261123_backfill_app_cloud_context changeset.
-    dbFutureValue(sqlu"""
-      UPDATE APP a
-      JOIN NODEPOOL np ON a.nodepoolId = np.id
-      JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
-      SET a.cloudProvider = kc.cloudProvider, a.cloudContext = kc.cloudContext
-      WHERE a.cloudContext IS NULL
-    """)
-
-    val cols = dbFutureValue(
-      appQuery.getByIdQuery(savedApp.id).map(a => (a.cloudProvider, a.cloudContextDb)).result.head
-    )
-    cols shouldBe ((Some(savedCloudContext.cloudProvider), Some(savedCloudContext.asCloudContextDb)))
-  }
-
   it should "ignore rows of app types Leo no longer supports" in isolatedDbTest {
     val savedCloudContext = makeCloudContext(1)
     val cloudContext = savedCloudContext
@@ -118,6 +93,14 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
       dbFutureValue(appQuery.getAppType(app.appName)) shouldBe None
       dbFutureValue(appQuery.getLastUsedApp(app.id, None)) shouldBe None
     }
+  }
+
+  it should "not have the Kubernetes cluster and nodepool tables" in isolatedDbTest {
+    val tables = dbFutureValue(
+      sql"""SELECT table_name FROM information_schema.tables
+            WHERE table_schema = DATABASE() AND table_name IN ('KUBERNETES_CLUSTER', 'NODEPOOL')""".as[String]
+    )
+    tables shouldBe empty
   }
 
   it should "save complex app" in isolatedDbTest {
@@ -180,8 +163,6 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
   it should "store the VM machine type and host IP on APP without a nodepool" in isolatedDbTest {
     val savedApp = makeApp(1).copy(machineType = Some(MachineTypeName("n2-standard-8"))).save()
     dbFutureValue(appQuery.getByIdQuery(savedApp.id).map(_.nodepoolId).result.head) shouldBe None
-    dbFutureValue(sql"SELECT COUNT(*) FROM NODEPOOL".as[Int].head) shouldBe 0
-    dbFutureValue(sql"SELECT COUNT(*) FROM KUBERNETES_CLUSTER".as[Int].head) shouldBe 0
 
     val getApp = dbFutureValue(appQuery.getActiveFullAppByName(savedApp.cloudContext, savedApp.appName)).get
     getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
@@ -190,21 +171,6 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     dbFutureValue(appQuery.updateHostIp(savedApp.id, IP("1.2.3.4"))) shouldBe 1
     dbFutureValue(appQuery.getActiveFullAppByName(savedApp.cloudContext, savedApp.appName)).get.hostIp shouldBe Some(
       IP("1.2.3.4")
-    )
-  }
-
-  it should "read the backfilled machine type and host IP of an app saved with placeholder rows" in isolatedDbTest {
-    val oldApp = makeApp(1).copy(machineType = Some(MachineTypeName("n2-standard-8"))).saveOldStyle(Some(IP("5.6.7.8")))
-    dbFutureValue(appQuery.getByIdQuery(oldApp.id).map(_.nodepoolId).result.head) shouldBe defined
-
-    val getApp = dbFutureValue(appQuery.getActiveFullAppByName(oldApp.cloudContext, oldApp.appName)).get
-    getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
-    getApp.hostIp shouldBe Some(IP("5.6.7.8"))
-
-    dbFutureValue(appQuery.markAsDeleted(oldApp.id, Instant.now())) shouldBe 1
-    dbFutureValue(appQuery.getActiveFullAppByName(oldApp.cloudContext, oldApp.appName)) shouldBe None
-    dbFutureValue(appQuery.getFullAppById(oldApp.cloudContext, oldApp.id)).map(_.status) shouldBe Some(
-      AppStatus.Deleted
     )
   }
 

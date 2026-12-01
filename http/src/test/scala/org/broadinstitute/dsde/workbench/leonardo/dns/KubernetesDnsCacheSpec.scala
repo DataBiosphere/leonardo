@@ -46,24 +46,8 @@ class KubernetesDnsCacheSpec extends AnyFlatSpecLike with TestComponent {
     )
   }
 
-  it should "return the backfilled host IP of an app saved with placeholder rows" in isolatedDbTest {
-    val app = makeApp(1, makeCloudContext(1)).saveOldStyle(Some(IP("5.6.7.8")))
-    val key = KubernetesDnsCacheKey(app.cloudContext, app.appName)
-    val host = appProxyHost(app.cloudContext, app.appName, proxyConfig.proxyDomain)
-
-    makeCache.getHostStatus(key).unsafeRunSync()(cats.effect.unsafe.IORuntime.global) shouldBe HostReady(
-      host,
-      "",
-      CloudProvider.Gcp,
-      useHttp = true
-    )
-    hostToIpMapping.get.unsafeRunSync()(cats.effect.unsafe.IORuntime.global).get(host.address) shouldBe Some(
-      IP("5.6.7.8")
-    )
-  }
-
   it should "not find a deleted app" in isolatedDbTest {
-    val app = makeApp(1, makeCloudContext(1)).saveOldStyle(Some(IP("5.6.7.8")))
+    val app = makeApp(1, makeCloudContext(1)).save()
     appQuery
       .markAsDeleted(app.id, java.time.Instant.now())
       .transaction
