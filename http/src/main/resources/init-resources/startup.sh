@@ -23,7 +23,9 @@ then
   CERT_DIRECTORY='/var/certs'
   GSUTIL_CMD='docker run --rm -v /var:/var us.gcr.io/cos-cloud/toolbox:v20260310 gsutil'
   GCLOUD_CMD='docker run --rm -v /var:/var us.gcr.io/cos-cloud/toolbox:v20260310 gcloud'
-  DOCKER_COMPOSE='docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker/compose:1.29.2'
+  # COS has no Compose plugin and mounts writable paths noexec, so Compose runs from the official Docker CLI image.
+  # The digest pins the bundled Compose version, because Docker rebuilds the tag with newer Compose releases.
+  DOCKER_COMPOSE='docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 compose'
   DOCKER_COMPOSE_FILES_DIRECTORY='/var/docker-compose-files'
 
 else
@@ -226,8 +228,9 @@ WELDER_MEM_LIMIT=${WELDER_MEM_LIMIT}
 SHOULD_BACKGROUND_SYNC=${SHOULD_BACKGROUND_SYNC}
 END
 
-    ${DOCKER_COMPOSE} -f ${WELDER_DOCKER_COMPOSE} stop
-    ${DOCKER_COMPOSE} -f ${WELDER_DOCKER_COMPOSE} rm -f
+    # The containerized Compose does not see the exported variables, so every call reads them from the env file.
+    ${DOCKER_COMPOSE} --env-file=/var/welder-variables.env -f ${WELDER_DOCKER_COMPOSE} stop
+    ${DOCKER_COMPOSE} --env-file=/var/welder-variables.env -f ${WELDER_DOCKER_COMPOSE} rm -f
     ${DOCKER_COMPOSE} --env-file=/var/welder-variables.env -f ${WELDER_DOCKER_COMPOSE} up -d &> /var/start_output.txt || EXIT_CODE=$?
 fi
 

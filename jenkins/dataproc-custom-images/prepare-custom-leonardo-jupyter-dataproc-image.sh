@@ -150,15 +150,17 @@ systemctl start docker
 
 log 'Installing Docker Compose...'
 # Install docker-compose
-# https://docs.docker.com/compose/install/#install-compose
-docker_compose_version_number="v2.28.1"
-docker_compose_kernel_name="$(uname -s)"
-docker_compose_machine_hardware_name="$(uname -m)"
-docker_compose_binary_download_url="https://github.com/docker/compose/releases/download/${docker_compose_version_number:?}/docker-compose-${docker_compose_kernel_name:?}-${docker_compose_machine_hardware_name:?}"
+# https://docs.docker.com/compose/install/standalone/
+# The checksum is from https://github.com/docker/compose/releases/download/v5.8.0/checksums.txt
+docker_compose_version_number="v5.8.0"
+docker_compose_binary_sha256="b8840f5008c447f41fce0a57ae3adeab42c89b1eb6e6012524bcabbfb4ffbaf6"
+docker_compose_binary_download_url="https://github.com/docker/compose/releases/download/${docker_compose_version_number:?}/docker-compose-linux-x86_64"
 docker_compose_binary_download_target_filename="/usr/local/bin/docker-compose"
 
-retry 5 curl -L "${docker_compose_binary_download_url:?}" -o "${docker_compose_binary_download_target_filename:?}"
+retry 5 curl -fsSL "${docker_compose_binary_download_url:?}" -o "${docker_compose_binary_download_target_filename:?}"
+echo "${docker_compose_binary_sha256:?}  ${docker_compose_binary_download_target_filename:?}" | sha256sum --check --strict
 chmod +x "${docker_compose_binary_download_target_filename:?}"
+docker-compose version
 
 # Pull docker image versions as of the time this script ran; this caches them in the
 # dataproc custom instance image.
