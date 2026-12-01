@@ -131,4 +131,5 @@
     <include file="changesets/20261201_app_host_ip_machine_type.xml" relativeToChangelogFile="true" />
     <include file="changesets/20261201_backfill_app_host_ip_machine_type_again.xml" relativeToChangelogFile="true" />
     <include file="changesets/20261201_drop_kubernetes_tables.xml" relativeToChangelogFile="true" />
+    <include file="changesets/20261201_app_unique_name_per_cloud_context.xml" relativeToChangelogFile="true" />
 </databaseChangeLog>

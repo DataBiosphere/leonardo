@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog logicalFilePath="leonardo" xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd">
+    <changeSet logicalFilePath="leonardo" author="lbaldo" id="lbaldo_20261201_app_unique_name_per_cloud_context">
+        <!-- Skipped, and tried again at the next start, while duplicate rows exist, so that Leo still starts. -->
+        <preConditions onFail="CONTINUE">
+            <sqlCheck expectedResult="0">
+                SELECT COUNT(*) FROM (
+                    SELECT 1 FROM APP
+                    WHERE cloudContext IS NOT NULL
+                    GROUP BY cloudProvider, cloudContext, appName, destroyedDate
+                    HAVING COUNT(*) > 1
+                ) duplicates
+            </sqlCheck>
+        </preConditions>
+        <!-- Replaces the per-project name check that IDX_APP_UNIQUE did through nodepoolId. -->
+        <addUniqueConstraint tableName="APP" columnNames="cloudProvider, cloudContext, appName, destroyedDate" constraintName="IDX_APP_UNIQUE_CLOUD_CONTEXT_NAME"/>
+    </changeSet>
+</databaseChangeLog>

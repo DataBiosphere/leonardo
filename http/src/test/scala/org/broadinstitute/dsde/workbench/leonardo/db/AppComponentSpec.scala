@@ -103,6 +103,16 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     tables shouldBe empty
   }
 
+  it should "reject two active apps with the same name in one cloud context" in isolatedDbTest {
+    val cloudContext1 = makeCloudContext(1)
+    val savedApp1 = makeApp(1, cloudContext1).save()
+    val savedApp2 = makeApp(2, cloudContext1).save()
+
+    val rename =
+      sqlu"UPDATE APP SET appName = ${savedApp1.appName.value} WHERE id = ${savedApp2.id.id}"
+    a[java.sql.SQLIntegrityConstraintViolationException] should be thrownBy dbFutureValue(rename)
+  }
+
   it should "save complex app" in isolatedDbTest {
     val cloudContext1 = makeCloudContext(1)
 
