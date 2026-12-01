@@ -3,27 +3,23 @@ package org.broadinstitute.dsde.workbench.leonardo.monitor
 import cats.effect.IO
 import cats.effect.unsafe.IORuntime
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
-import org.broadinstitute.dsde.workbench.google2.{NetworkName, SubnetworkName}
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{makeApp, makeKubeCluster, makeNodepool}
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData.makeApp
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao._
 import org.broadinstitute.dsde.workbench.leonardo.db.TestComponent
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoMetric._
 import org.broadinstitute.dsde.workbench.leonardo.{
+  App,
   AppName,
   AppStatus,
   AppType,
   Chart,
   CloudContext,
   CloudProvider,
-  IpRange,
-  KubernetesCluster,
-  KubernetesClusterAsyncFields,
   KubernetesService,
   KubernetesServiceKindName,
   LeonardoTestSuite,
-  NetworkFields,
   RuntimeContainerServiceType,
   RuntimeImage,
   RuntimeImageType,
@@ -159,34 +155,24 @@ class LeoMetricsMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with Test
 
   // Data generators
 
-  private def genApp(appType: AppType, chart: Chart, isAou: Boolean): KubernetesCluster = {
-    val cluster = makeKubeCluster(1)
-    val clusterWithAsyncFields = cluster.copy(asyncFields =
-      Some(
-        KubernetesClusterAsyncFields(IP("1.2.3.4"),
-                                     IP("2.4.5.6"),
-                                     NetworkFields(NetworkName("network"), SubnetworkName("subnet"), IpRange("ipRange"))
-        )
-      )
-    )
-    val nodepool = makeNodepool(1, clusterWithAsyncFields.id)
-    val app = makeApp(1, nodepool.id).copy(
+  private def genApp(appType: AppType, chart: Chart, isAou: Boolean): App = {
+    val app = makeApp(1).copy(
       appType = appType,
       chart = chart,
       status = AppStatus.Running,
-      labels = if (isAou) Map(Config.uiConfig.allOfUsLabel -> "true") else Map(Config.uiConfig.terraLabel -> "true")
+      labels = if (isAou) Map(Config.uiConfig.allOfUsLabel -> "true") else Map(Config.uiConfig.terraLabel -> "true"),
+      hostIp = Some(IP("1.2.3.4"))
     )
     val services = List(appType.toString.toLowerCase)
-    val appWithServices = app.copy(appResources = app.appResources.copy(services = services.map(genService)))
-    clusterWithAsyncFields.copy(nodepools = List(nodepool.copy(apps = List(appWithServices))))
+    app.copy(appResources = app.appResources.copy(services = services.map(genService)))
   }
 
   def genService(name: String): KubernetesService =
     KubernetesService(ServiceId(-1), ServiceConfig(ServiceName(name), KubernetesServiceKindName("ClusterIP")))
 
-  private def galaxyAppGcp: KubernetesCluster =
+  private def galaxyAppGcp: App =
     genApp(AppType.Galaxy, galaxyChart, false)
-  private def galaxyAppGcpAou: KubernetesCluster =
+  private def galaxyAppGcpAou: App =
     genApp(AppType.Galaxy, galaxyChart, true)
 
   private def galaxyChart = Chart.fromString("galaxy-0.0.1").get

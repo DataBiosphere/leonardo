@@ -3,7 +3,7 @@ package config
 
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{ServiceAccountName, ServiceName}
 import org.broadinstitute.dsde.workbench.google2.{Location, MachineTypeName, RegionName}
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{galaxyChartName, galaxyChartVersion}
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{galaxyChartName, galaxyChartVersion}
 import org.broadinstitute.dsde.workbench.leonardo.monitor.MonitorConfig.GceMonitorConfig
 import org.broadinstitute.dsde.workbench.leonardo.monitor.{
   CreateDiskTimeout,
@@ -90,21 +90,6 @@ final class ConfigSpec extends AnyFlatSpec with Matchers {
       AutopilotConfig(AutopilotResource(500, 3, 1), AutopilotResource(500, 3, 1))
     )
     Config.gkeClusterConfig shouldBe expectedResult
-  }
-
-  it should "read DefaultNodepoolConfig properly" in {
-    val expectedResult =
-      DefaultNodepoolConfig(MachineTypeName("n1-standard-1"), NumNodes(1), false, MaxNodepoolsPerDefaultNode(16))
-    Config.gkeDefaultNodepoolConfig shouldBe expectedResult
-  }
-
-  it should "read GalaxyNodepoolConfig properly" in {
-    val expectedResult = GalaxyNodepoolConfig(MachineTypeName("t2d-standard-4"),
-                                              NumNodes(1),
-                                              false,
-                                              AutoscalingConfig(AutoscalingMin(0), AutoscalingMax(2))
-    )
-    Config.gkeGalaxyNodepoolConfig shouldBe expectedResult
   }
 
   it should "read GalaxyAppConfig properly" in {

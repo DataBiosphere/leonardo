@@ -9,7 +9,7 @@ import cats.syntax.all._
 import com.github.benmanes.caffeine.cache.Caffeine
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.JsonCodec._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.{appContext, defaultMockitoAnswer}
 import org.broadinstitute.dsde.workbench.leonardo.dao._
@@ -589,7 +589,7 @@ class SamAuthProviderSpec extends AnyFlatSpec with LeonardoTestSuite with Before
     mockSam.persistentDisks.get((diskSamResource, authHeader)) shouldBe Some(
       PersistentDiskAction.allActions
     )
-    mockSam.createResourceWithGoogleProjectParent(KubernetesTestData.appSamId, userEmail, project).unsafeRunSync()
+    mockSam.createResourceWithGoogleProjectParent(AppTestData.appSamId, userEmail, project).unsafeRunSync()
     mockSam.apps.get((appSamId, authHeader)) shouldBe Some(
       AppAction.allActions
     )
@@ -597,7 +597,7 @@ class SamAuthProviderSpec extends AnyFlatSpec with LeonardoTestSuite with Before
       MockSamDAO.appManagerActions
     )
     mockSam
-      .createResourceWithWorkspaceParent(KubernetesTestData.sharedAppSamId, userEmail, userInfo, workspaceId)
+      .createResourceWithWorkspaceParent(AppTestData.sharedAppSamId, userEmail, userInfo, workspaceId)
       .unsafeRunSync()
     mockSam.apps.get((sharedAppSamId, authHeader)) shouldBe Some(
       AppAction.allActions

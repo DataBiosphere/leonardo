@@ -18,7 +18,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.model.LeoAuthProvider
 import org.scalatestplus.mockito.MockitoSugar.mock
 
@@ -26,14 +26,13 @@ import java.time.temporal.ChronoUnit
 class AutoDeleteAppMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with TestComponent {
 
   it should "auto delete the app when dateAccessed exceeds auto delete threshold" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
     val authProvider = mock[LeoAuthProvider[IO]]
     val res = for {
       queue <- Queue.bounded[IO, LeoPubsubMessage](10)
       now <- IO.realTimeInstant
       runningApp <- IO(
-        makeApp(1, savedNodepool1.id)
+        makeApp(1, cloudContext1)
           .copy(
             auditInfo = auditInfo.copy(dateAccessed = now.minus(5, ChronoUnit.MINUTES)),
             status = AppStatus.Running,
@@ -53,14 +52,13 @@ class AutoDeleteAppMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with T
   }
 
   it should "not auto delete the app when dateAccessed within auto delete threshold" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
     val authProvider = mock[LeoAuthProvider[IO]]
     val res = for {
       queue <- Queue.bounded[IO, LeoPubsubMessage](10)
       now <- IO.realTimeInstant
       runningApp <- IO(
-        makeApp(2, savedNodepool1.id)
+        makeApp(2, cloudContext1)
           .copy(
             auditInfo = auditInfo.copy(dateAccessed = now.minus(5, ChronoUnit.MINUTES)),
             status = AppStatus.Running,

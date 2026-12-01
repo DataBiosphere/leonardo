@@ -30,9 +30,7 @@ import org.broadinstitute.dsde.workbench.google2.{
   DiskName,
   FirewallRuleName,
   GoogleComputeService,
-  NetworkName,
   RegionName,
-  SubnetworkName,
   ZoneName
 }
 import org.broadinstitute.dsde.workbench.leonardo.config.GalaxyDiskConfig
@@ -84,12 +82,11 @@ class GalaxyVmInterpreter[F[_]](
     for {
       ctx <- ev.ask
       cloudContext = CloudContext.Gcp(params.googleProject)
-      dbAppOpt <- KubernetesServiceDbQueries.getActiveFullAppByName(cloudContext, params.appName).transaction
-      dbApp <- F.fromOption(
-        dbAppOpt,
+      appOpt <- appQuery.getActiveFullAppByName(cloudContext, params.appName).transaction
+      app <- F.fromOption(
+        appOpt,
         AppNotFoundException(cloudContext, params.appName, ctx.traceId, "No active app found in DB")
       )
-      app = dbApp.app
       // Idempotency: if the app is already Running, skip creation to avoid double-recording usage
       _ <-
         if (app.status == AppStatus.Running)
@@ -110,7 +107,7 @@ class GalaxyVmInterpreter[F[_]](
               )
             )
 
-            _ <- installGalaxyVm(dbApp.cluster, app, nfsDisk, params.googleProject, params.restore)
+            _ <- installGalaxyVm(app, nfsDisk, params.googleProject, params.restore)
             _ <- persistentDiskQuery.updateLastUsedBy(diskId, app.id).transaction
 
             _ <- logger.info(ctx.loggingCtx)(s"Finished app creation for app ${app.appName.value}")
@@ -125,18 +122,17 @@ class GalaxyVmInterpreter[F[_]](
     for {
       ctx <- ev.ask
       cloudContext = CloudContext.Gcp(params.googleProject)
-      dbAppOpt <- KubernetesServiceDbQueries.getFullAppById(cloudContext, params.appId).transaction
-      dbApp <- F.fromOption(
-        dbAppOpt,
+      appOpt <- appQuery.getFullAppById(cloudContext, params.appId).transaction
+      app <- F.fromOption(
+        appOpt,
         AppNotFoundException(cloudContext, params.appName, ctx.traceId, "No active app found in DB")
       )
-      _ <- logger.info(ctx.loggingCtx)(s"Beginning app deletion for app ${dbApp.app.appName.value}")
-      _ <- deleteGalaxyVm(dbApp)
-      _ <- logger.info(ctx.loggingCtx)(s"Delete app operation has finished for app ${dbApp.app.appName.value}")
+      _ <- logger.info(ctx.loggingCtx)(s"Beginning app deletion for app ${app.appName.value}")
+      _ <- deleteGalaxyVm(app)
+      _ <- logger.info(ctx.loggingCtx)(s"Delete app operation has finished for app ${app.appName.value}")
     } yield ()
 
   private[util] def installGalaxyVm(
-    dbCluster: KubernetesCluster,
     app: App,
     nfsDisk: PersistentDisk,
     googleProject: GoogleProject,
@@ -242,13 +238,10 @@ class GalaxyVmInterpreter[F[_]](
 
       instanceName = InstanceName(s"galaxy-${app.appName.value}")
 
-      // Prefer the machine type stored on the app's nodepool (set from the request at creation
-      // time); fall back to the configured default. Extracted here so it is available in
+      // Prefer the machine type stored for the app (set from the request at creation time);
+      // fall back to the configured default. Extracted here so it is available in
       // error messages if provisioning fails (e.g. ZONE_RESOURCE_POOL_EXHAUSTED).
-      vmMachineType = dbCluster.nodepools
-        .find(_.id == app.nodepoolId)
-        .map(_.machineType)
-        .getOrElse(config.galaxyVmConfig.machineType)
+      vmMachineType = app.machineType.getOrElse(config.galaxyVmConfig.machineType)
 
       instance = Instance
         .newBuilder()
@@ -535,27 +528,17 @@ class GalaxyVmInterpreter[F[_]](
       )
 
       _ <- logger.info(ctx.loggingCtx)(
-        s"Galaxy VM ${instanceName.value} has internal IP ${internalIp.asString} / external IP ${externalIp.asString}; storing external IP in cluster async fields for proxy access"
+        s"Galaxy VM ${instanceName.value} has internal IP ${internalIp.asString} / external IP ${externalIp.asString}; storing external IP for proxy access"
       )
 
-      // Store the VM's external IP as the cluster load balancer IP consumed by KubernetesDnsCache.
+      // Store the VM's external IP consumed by KubernetesDnsCache.
       // The proxy connects via opportunistic TLS on port 443 (Galaxy VM's nginx serves HTTPS with
       // a self-signed cert generated at cloud-init time). We use the external IP because Leo's
       // GKE cluster is in Leo's GCP project while the Galaxy VM is in the user's workspace project
       // — the two VPCs are not peered, so the internal IP is not routable from Leo's pod. The
       // leonardo-allow-https firewall rule (port 443, targeting VMs with the "leonardo" tag)
       // allows Leo to reach the VM on its external IP.
-      _ <- kubernetesClusterQuery
-        .updateAsyncFields(
-          dbCluster.id,
-          KubernetesClusterAsyncFields(
-            externalIp,
-            IP(""),
-            NetworkFields(NetworkName(""), SubnetworkName(""), IpRange(""))
-          )
-        )
-        .transaction
-      _ <- kubernetesClusterQuery.updateStatus(dbCluster.id, KubernetesClusterStatus.Running).transaction
+      _ <- galaxyVmPlaceholderQuery.setVmIp(app.id, externalIp).transaction
 
       _ <- logger.info(ctx.loggingCtx)(
         s"Polling Galaxy readiness for app ${app.appName.value} via proxy (backend: ${externalIp.asString}:443)"
@@ -581,14 +564,12 @@ class GalaxyVmInterpreter[F[_]](
 
     } yield ()
 
-  /** Deletes the Galaxy VM and marks the app's placeholder cluster row as deleted. Disks are kept. */
-  private[util] def deleteGalaxyVm(dbApp: GetAppResult)(implicit ev: Ask[F, AppContext]): F[Unit] =
+  /** Deletes the Galaxy VM and marks the app's placeholder rows as deleted. Disks are kept. */
+  private[util] def deleteGalaxyVm(app: App)(implicit ev: Ask[F, AppContext]): F[Unit] =
     for {
       ctx <- ev.ask
-      app = dbApp.app
-      dbCluster = dbApp.cluster
       gp <- F.fromOption(
-        LeoLenses.cloudContextToGoogleProject.get(dbCluster.cloudContext),
+        LeoLenses.cloudContextToGoogleProject.get(app.cloudContext),
         new RuntimeException("Galaxy app cloud context should be a google project")
       )
       instanceName = InstanceName(s"galaxy-${app.appName.value}")
@@ -601,9 +582,7 @@ class GalaxyVmInterpreter[F[_]](
             s"Failed to delete Galaxy VM ${instanceName.value}: ${e.getMessage}. Continuing with app deletion."
           )
         }
-      // No separate cluster-deletion message is sent for Galaxy, so the row is marked here.
-      // Otherwise it would block future app creation in this project.
-      _ <- kubernetesClusterQuery.markAsDeleted(dbCluster.id, ctx.now).transaction
+      _ <- galaxyVmPlaceholderQuery.markDeleted(app.id, ctx.now).transaction
     } yield ()
 
   /** Generates a fresh RSA key pair and an X.509 cert signed by Leo's root CA.

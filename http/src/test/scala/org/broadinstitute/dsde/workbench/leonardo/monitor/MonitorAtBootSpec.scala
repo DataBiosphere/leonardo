@@ -6,13 +6,9 @@ import cats.effect.std.Queue
 import cats.syntax.all._
 import org.broadinstitute.dsde.workbench.google2.mock.FakeGoogleComputeService
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.dao.MockSamDAO
 import org.broadinstitute.dsde.workbench.leonardo.db.TestComponent
-import org.broadinstitute.dsde.workbench.leonardo.monitor.ClusterNodepoolAction.{
-  CreateClusterAndNodepool,
-  CreateNodepool
-}
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubMessage.{CreateAppMessage, DeleteAppMessage}
 import org.broadinstitute.dsde.workbench.leonardo.{
   AppMachineType,
@@ -20,10 +16,8 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   AppType,
   CloudContext,
   DiskStatus,
-  KubernetesClusterStatus,
   LeoLenses,
   LeonardoTestSuite,
-  NodepoolStatus,
   RuntimeStatus
 }
 import org.scalatest.Assertions
@@ -109,87 +103,20 @@ class MonitorAtBootSpec extends AnyFlatSpec with TestComponent with LeonardoTest
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
 
-  it should "recover AppStatus.Provisioning properly with cluster and nodepool creation in GCP" in isolatedDbTest {
-    val res = for {
-      queue <- Queue.bounded[IO, LeoPubsubMessage](10)
-      monitorAtBoot = createMonitorAtBoot(queue)
-      cluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Provisioning).save())
-      nodepool <- IO(makeNodepool(2, cluster.id).copy(status = NodepoolStatus.Provisioning).save())
-      defaultNodepool = cluster.nodepools.find(_.isDefault).get
-      disk <- makePersistentDisk(None).copy(status = DiskStatus.Creating).save()
-      app = makeApp(1, nodepool.id).copy(status = AppStatus.Provisioning)
-      appWithDisk = LeoLenses.appToDisk.set(Some(disk))(app)
-      savedApp <- IO(appWithDisk.save())
-      _ <- monitorAtBoot.process.take(1).compile.drain
-      msg <- queue.tryTake
-    } yield {
-      val expected = CreateAppMessage(
-        cluster.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-        Some(CreateClusterAndNodepool(cluster.id, defaultNodepool.id, nodepool.id)),
-        savedApp.id,
-        savedApp.appName,
-        Some(disk.id),
-        customEnvironmentVariables,
-        AppType.Galaxy,
-        savedApp.appResources.namespace,
-        Some(defaultFakeAppMachineType),
-        None,
-        false,
-        None
-      )
-      (msg eqv Some(expected)) shouldBe true
-    }
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "recover AppStatus.Provisioning properly with nodepool creation in GCP" in isolatedDbTest {
-    val res = for {
-      queue <- Queue.bounded[IO, LeoPubsubMessage](10)
-      monitorAtBoot = createMonitorAtBoot(queue)
-      cluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      nodepool <- IO(makeNodepool(2, cluster.id).copy(status = NodepoolStatus.Provisioning).save())
-      disk <- makePersistentDisk(None).copy(status = DiskStatus.Creating).save()
-      app = makeApp(1, nodepool.id).copy(status = AppStatus.Provisioning)
-      appWithDisk = LeoLenses.appToDisk.set(Some(disk))(app)
-      savedApp <- IO(appWithDisk.save())
-      _ <- monitorAtBoot.process.take(1).compile.drain
-      msg <- queue.tryTake
-    } yield {
-      val expected = CreateAppMessage(
-        cluster.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-        Some(CreateNodepool(nodepool.id)),
-        savedApp.id,
-        savedApp.appName,
-        Some(disk.id),
-        customEnvironmentVariables,
-        AppType.Galaxy,
-        savedApp.appResources.namespace,
-        Some(defaultFakeAppMachineType),
-        None,
-        false,
-        None
-      )
-      (msg eqv Some(expected)) shouldBe true
-    }
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
   it should "recover AppStatus.Provisioning properly in GCP" in isolatedDbTest {
     val res = for {
       queue <- Queue.bounded[IO, LeoPubsubMessage](10)
       monitorAtBoot = createMonitorAtBoot(queue)
-      cluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      nodepool <- IO(makeNodepool(2, cluster.id).copy(status = NodepoolStatus.Running).save())
+      cluster = makeCloudContext(1)
       disk <- makePersistentDisk(None).copy(status = DiskStatus.Creating).save()
-      app = makeApp(1, nodepool.id).copy(status = AppStatus.Provisioning)
+      app = makeApp(1, cluster).copy(status = AppStatus.Provisioning)
       appWithDisk = LeoLenses.appToDisk.set(Some(disk))(app)
       savedApp <- IO(appWithDisk.save())
       _ <- monitorAtBoot.process.take(1).compile.drain
       msg <- queue.tryTake
     } yield {
       val expected = CreateAppMessage(
-        cluster.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-        None,
+        cluster.value,
         savedApp.id,
         savedApp.appName,
         Some(disk.id),
@@ -210,10 +137,9 @@ class MonitorAtBootSpec extends AnyFlatSpec with TestComponent with LeonardoTest
     val res = for {
       queue <- Queue.bounded[IO, LeoPubsubMessage](10)
       monitorAtBoot = createMonitorAtBoot(queue)
-      cluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      nodepool <- IO(makeNodepool(2, cluster.id).copy(status = NodepoolStatus.Deleting).save())
+      cluster = makeCloudContext(1)
       disk <- makePersistentDisk(None).copy(status = DiskStatus.Ready).save()
-      app = makeApp(1, nodepool.id).copy(status = AppStatus.Deleting)
+      app = makeApp(1, cluster).copy(status = AppStatus.Deleting)
       appWithDisk = LeoLenses.appToDisk.set(Some(disk))(app)
       savedApp <- IO(appWithDisk.save())
       _ <- monitorAtBoot.process.take(1).compile.drain
@@ -222,7 +148,7 @@ class MonitorAtBootSpec extends AnyFlatSpec with TestComponent with LeonardoTest
       val expected = DeleteAppMessage(
         savedApp.id,
         savedApp.appName,
-        cluster.cloudContext.asInstanceOf[CloudContext.Gcp].value,
+        cluster.value,
         None,
         None
       )
@@ -235,10 +161,9 @@ class MonitorAtBootSpec extends AnyFlatSpec with TestComponent with LeonardoTest
     val res = for {
       queue <- Queue.bounded[IO, LeoPubsubMessage](10)
       monitorAtBoot = createMonitorAtBoot(queue)
-      cluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      nodepool <- IO(makeNodepool(2, cluster.id).copy(status = NodepoolStatus.Running).save())
+      cluster = makeCloudContext(1)
       disk <- makePersistentDisk(None).copy(status = DiskStatus.Ready).save()
-      app = makeApp(1, nodepool.id).copy(status = AppStatus.Running)
+      app = makeApp(1, cluster).copy(status = AppStatus.Running)
       appWithDisk = LeoLenses.appToDisk.set(Some(disk))(app)
       _ <- IO(appWithDisk.save())
       _ <- monitorAtBoot.process.take(1).compile.drain

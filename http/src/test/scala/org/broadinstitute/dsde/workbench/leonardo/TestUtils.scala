@@ -48,31 +48,6 @@ object TestUtils extends Matchers {
         case _                      => false
       }
 
-  // these are not applied recursively, hence the need to dig into the nodepool Ids
-  implicit val kubeClusterEq: Equality[KubernetesCluster] =
-    new Equality[KubernetesCluster] {
-      private val FixedId = KubernetesClusterLeoId(0)
-      private val FixedNodepoolId = NodepoolLeoId(0)
-      def areEqual(a: KubernetesCluster, b: Any): Boolean =
-        b match {
-          case c: KubernetesCluster =>
-            a.copy(id = FixedId, nodepools = a.nodepools.map(n => n.copy(id = FixedNodepoolId, clusterId = FixedId))) ==
-              c.copy(id = FixedId, nodepools = c.nodepools.map(n => n.copy(id = FixedNodepoolId, clusterId = FixedId)))
-          case _ => false
-        }
-    }
-
-  implicit val nodepoolEq: Equality[Nodepool] =
-    new Equality[Nodepool] {
-      private val FixedId = NodepoolLeoId(0)
-
-      def areEqual(a: Nodepool, b: Any): Boolean =
-        b match {
-          case c: Nodepool => a.copy(id = FixedId) == c.copy(id = FixedId)
-          case _           => false
-        }
-    }
-
   implicit val appEq: Equality[App] =
     new Equality[App] {
       private val FixedId = AppId(0)

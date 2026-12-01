@@ -49,13 +49,13 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
 
   private def processApps: Stream[F, Unit] =
     monitoredApps
-      .parEvalMapUnordered(10) { case (app, nodepool, cluster) =>
+      .parEvalMapUnordered(10) { app =>
         for {
           now <- F.realTimeInstant
           implicit0(traceId: Ask[F, AppContext]) = Ask.const[F, AppContext](
             AppContext(TraceId(s"BootMonitor${now}"), now = now)
           )
-          _ <- handleApp(app, nodepool, cluster)
+          _ <- handleApp(app)
         } yield ()
       }
       .handleErrorWith(e =>
@@ -65,12 +65,8 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
   private def monitoredRuntimes: Stream[F, RuntimeToMonitor] =
     Stream.evals(clusterQuery.listMonitored.transaction.map(_.toList))
 
-  private def monitoredApps: Stream[F, (App, Nodepool, KubernetesCluster)] =
-    for {
-      c <- Stream.evals(KubernetesServiceDbQueries.listMonitoredApps.transaction)
-      n <- Stream.emits(c.nodepools)
-      a <- Stream.emits(n.apps)
-    } yield (a, n, c)
+  private def monitoredApps: Stream[F, App] =
+    Stream.evals(appQuery.listMonitoredApps.transaction)
 
   private def handleRuntime(runtimeToMonitor: RuntimeToMonitor, checkToolsInterruptAfter: Option[Int])(implicit
     ev: Ask[F, TraceId]
@@ -119,56 +115,35 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
         } else F.unit
     } yield ()
 
-  private def handleApp(app: App, nodepool: Nodepool, cluster: KubernetesCluster)(implicit
+  private def handleApp(app: App)(implicit
     ev: Ask[F, AppContext]
   ): F[Unit] = {
     val res = for {
-      msg <- appStatusToMessage(app, nodepool, cluster)
+      msg <- appStatusToMessage(app)
       _ <- publisherQueue.offer(msg)
     } yield ()
     res.handleErrorWith(e => logger.error(e)(s"MonitorAtBoot: Error monitoring app ${app.id}"))
   }
 
   /** For apps in PROVISIONING or DELETING, send appropriate createApp or deleteApp message depending upon resource state*/
-  private def appStatusToMessage(app: App, nodepool: Nodepool, cluster: KubernetesCluster)(implicit
+  private def appStatusToMessage(app: App)(implicit
     ev: Ask[F, AppContext]
   ): F[LeoPubsubMessage] =
     ev.ask.flatMap(appContext =>
       app.status match {
         case AppStatus.Provisioning =>
+          val CloudContext.Gcp(googleProject) = app.cloudContext
           for {
-            action <- (cluster.status, nodepool.status) match {
-              case (KubernetesClusterStatus.Provisioning, _) =>
-                for {
-                  dnpOpt <- nodepoolQuery.getDefaultNodepoolForCluster(cluster.id).transaction
-                  dnp <- F.fromOption(dnpOpt,
-                                      MonitorAtBootException(
-                                        s"Default nodepool not found for cluster ${cluster.id} in Provisioning status",
-                                        appContext.traceId
-                                      )
-                  )
-                } yield Some(ClusterNodepoolAction.CreateClusterAndNodepool(cluster.id, dnp.id, nodepool.id)): Option[
-                  ClusterNodepoolAction
-                ]
-              case (KubernetesClusterStatus.Running, NodepoolStatus.Provisioning) =>
-                F.pure[Option[ClusterNodepoolAction]](Some(ClusterNodepoolAction.CreateNodepool(nodepool.id)))
-              case (KubernetesClusterStatus.Running, NodepoolStatus.Running) =>
-                F.pure[Option[ClusterNodepoolAction]](None)
-              case (cs, ns) =>
-                F.raiseError[Option[ClusterNodepoolAction]](
-                  MonitorAtBootException(
-                    s"Unexpected cluster status [${cs.toString} or nodepool status [${ns.toString}] for app ${app.id} in Provisioning status",
-                    appContext.traceId
-                  )
-                )
-            }
-            CloudContext.Gcp(googleProject) = cluster.cloudContext
             msg <- for {
+              machineTypeName <- F.fromOption(
+                app.machineType,
+                MonitorAtBootException(s"No machine type found for app ${app.id}", appContext.traceId)
+              )
               machineType <- computeService.get
                 .getMachineType(
                   googleProject,
                   ZoneName("us-central1-a"),
-                  nodepool.machineType
+                  machineTypeName
                 ) // TODO: if use non `us-central1-a` zone for galaxy, this needs to be udpated
                 .flatMap(opt =>
                   F.fromOption(
@@ -183,7 +158,6 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
               enableIntraNodeVisibility = app.labels.get(AOU_UI_LABEL).isDefined
               msg = CreateAppMessage(
                 googleProject,
-                action,
                 app.id,
                 app.appName,
                 diskIdOpt,
@@ -199,7 +173,7 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
           } yield msg
 
         case AppStatus.Deleting =>
-          val CloudContext.Gcp(googleProject) = cluster.cloudContext
+          val CloudContext.Gcp(googleProject) = app.cloudContext
           F.pure[LeoPubsubMessage](
             DeleteAppMessage(
               app.id,

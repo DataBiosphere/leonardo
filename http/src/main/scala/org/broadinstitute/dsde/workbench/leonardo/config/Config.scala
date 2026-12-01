@@ -604,35 +604,6 @@ object Config {
     )
   }
 
-  implicit private val maxNodepoolsPerDefaultNodeReader: ValueReader[MaxNodepoolsPerDefaultNode] =
-    intValueReader.map(MaxNodepoolsPerDefaultNode)
-
-  implicit private val defaultNodepoolConfigReader: ValueReader[DefaultNodepoolConfig] = ValueReader.relative {
-    config =>
-      DefaultNodepoolConfig(
-        config.as[MachineTypeName]("machineType"),
-        config.as[NumNodes]("numNodes"),
-        config.as[Boolean]("autoscalingEnabled"),
-        config.as[MaxNodepoolsPerDefaultNode]("maxNodepoolsPerDefaultNode")
-      )
-  }
-
-  implicit private val galaxyNodepoolConfigReader: ValueReader[GalaxyNodepoolConfig] = ValueReader.relative { config =>
-    GalaxyNodepoolConfig(
-      config.as[MachineTypeName]("machineType"),
-      config.as[NumNodes]("numNodes"),
-      config.as[Boolean]("autoscalingEnabled"),
-      config.as[AutoscalingConfig]("autoscalingConfig")
-    )
-  }
-
-  implicit private val autoscalingConfigReader: ValueReader[AutoscalingConfig] = ValueReader.relative { config =>
-    AutoscalingConfig(
-      config.as[AutoscalingMin]("autoscalingMin"),
-      config.as[AutoscalingMax]("autoscalingMax")
-    )
-  }
-
   implicit private val ingressConfigReader: ValueReader[KubernetesIngressConfig] = ValueReader.relative { config =>
     KubernetesIngressConfig(
       config.as[NamespaceName]("namespace"),
@@ -698,9 +669,6 @@ object Config {
   }
 
   implicit private val locationValueReader: ValueReader[Location] = stringValueReader.map(Location)
-  implicit private val numNodesValueReader: ValueReader[NumNodes] = intValueReader.map(NumNodes)
-  implicit private val autoscalingMinValueReader: ValueReader[AutoscalingMin] = intValueReader.map(AutoscalingMin)
-  implicit private val autoscalingMaxValueReader: ValueReader[AutoscalingMax] = intValueReader.map(AutoscalingMax)
   implicit private val serviceNameValueReader: ValueReader[ServiceName] = stringValueReader.map(s =>
     KubernetesName
       .withValidation(s, ServiceName)
@@ -714,11 +682,8 @@ object Config {
     stringValueReader.map(ServicePath)
 
   val gkeClusterConfig = config.as[KubernetesClusterConfig]("gke.cluster")
-  val gkeDefaultNodepoolConfig = config.as[DefaultNodepoolConfig]("gke.defaultNodepool")
-  val gkeGalaxyNodepoolConfig = config.as[GalaxyNodepoolConfig]("gke.galaxyNodepool")
   val gkeIngressConfig = config.as[KubernetesIngressConfig]("gke.ingress")
   val gkeGalaxyAppConfig = config.as[GalaxyAppConfig]("gke.galaxyApp")
-  val gkeNodepoolConfig = NodepoolConfig(gkeDefaultNodepoolConfig, gkeGalaxyNodepoolConfig)
   val gkeGalaxyDiskConfig = config.as[GalaxyDiskConfig]("gke.galaxyDisk")
 
   implicit private val leoPubsubMessageSubscriberConfigReader: ValueReader[LeoPubsubMessageSubscriberConfig] =
@@ -734,11 +699,11 @@ object Config {
 
   val leoKubernetesConfig = LeoKubernetesConfig(
     gkeClusterConfig,
-    gkeNodepoolConfig,
     gkeIngressConfig,
     gkeGalaxyAppConfig,
     gkeGalaxyDiskConfig,
-    ConfigReader.appConfig.persistentDisk
+    ConfigReader.appConfig.persistentDisk,
+    galaxyVmConfig
   )
 
   val appServiceConfig = AppServiceConfig(leoKubernetesConfig)

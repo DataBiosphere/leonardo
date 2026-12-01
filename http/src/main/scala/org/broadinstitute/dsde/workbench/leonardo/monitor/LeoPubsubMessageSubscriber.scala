@@ -929,9 +929,7 @@ class LeoPubsubMessageSubscriber[F[_]](
               ),
               Some(msg.appId),
               false,
-              None,
-              Some(diskId),
-              None
+              Some(diskId)
             )
           )
         } yield d
@@ -948,9 +946,7 @@ class LeoPubsubMessageSubscriber[F[_]](
               AppError(messageOf(e), ctx.now, ErrorAction.CreateApp, ErrorSource.Disk, None, Some(ctx.traceId)),
               Some(msg.appId),
               false,
-              None,
-              disk.map(_.id),
-              None
+              disk.map(_.id)
             )
           }
         )
@@ -972,8 +968,6 @@ class LeoPubsubMessageSubscriber[F[_]](
                   AppError(messageOf(e), ctx.now, ErrorAction.CreateApp, ErrorSource.Disk, None, Some(ctx.traceId)),
                   Some(msg.appId),
                   false,
-                  None,
-                  None,
                   None
                 )
               }
@@ -998,8 +992,6 @@ class LeoPubsubMessageSubscriber[F[_]](
               AppError(messageOf(e), ctx.now, ErrorAction.CreateApp, ErrorSource.App, None, Some(ctx.traceId)),
               Some(msg.appId),
               false,
-              None,
-              None, // we're not specifying diskId here because cleanUpAfterCreateAppError a few lines above will clean up Disk properly
               None
             )
           }
@@ -1028,7 +1020,7 @@ class LeoPubsubMessageSubscriber[F[_]](
   ): F[Unit] =
     for {
       ctx <- ev.ask
-      dbAppOpt <- KubernetesServiceDbQueries
+      dbAppOpt <- appQuery
         .getFullAppById(CloudContext.Gcp(msg.project), msg.appId)
         .transaction
       dbApp <- F.fromOption(
@@ -1037,7 +1029,7 @@ class LeoPubsubMessageSubscriber[F[_]](
       )
       zone = ZoneName("us-central1-a")
 
-      getPostgresDiskOp = dbApp.app.appResources.disk.flatTraverse { d =>
+      getPostgresDiskOp = dbApp.appResources.disk.flatTraverse { d =>
         for {
           postgresDiskOpt <- getGoogleDiskServiceFromRegistry()
             .getDisk(
@@ -1051,7 +1043,7 @@ class LeoPubsubMessageSubscriber[F[_]](
               getGoogleDiskServiceFromRegistry().getDisk(
                 msg.project,
                 zone,
-                getOldStyleGalaxyPostgresDiskName(dbApp.app.appResources.namespace,
+                getOldStyleGalaxyPostgresDiskName(dbApp.appResources.namespace,
                                                   config.galaxyDiskConfig.postgresDiskNameSuffix
                 )
               )
@@ -1067,7 +1059,7 @@ class LeoPubsubMessageSubscriber[F[_]](
         // Option(ts) converts null (disk never attached) to None, which skips the detach wait below.
         postgresOriginalDetachTimestampOpt = postgresDiskOpt.flatMap(d => Option(d.getLastDetachTimestamp))
 
-        dataDiskOriginalDetachTimestampOpt <- dbApp.app.appResources.disk.flatTraverse { d =>
+        dataDiskOriginalDetachTimestampOpt <- dbApp.appResources.disk.flatTraverse { d =>
           getGoogleDiskServiceFromRegistry()
             .getDisk(
               msg.project,
@@ -1084,8 +1076,6 @@ class LeoPubsubMessageSubscriber[F[_]](
               AppError(messageOf(e), ctx.now, ErrorAction.DeleteApp, ErrorSource.App, None, Some(ctx.traceId)),
               Some(msg.appId),
               false,
-              None,
-              None,
               None
             )
           }
@@ -1094,7 +1084,7 @@ class LeoPubsubMessageSubscriber[F[_]](
         _ <- msg.diskId.traverse_ { diskId =>
           // we now use the detach timestamp recorded prior to helm uninstall so we can observe when galaxy actually 'detaches' the disk from google's perspective
           val getPostgresDisk = getPostgresDiskOp
-          val getDataDisk = dbApp.app.appResources.disk.flatTraverse { d =>
+          val getDataDisk = dbApp.appResources.disk.flatTraverse { d =>
             getGoogleDiskServiceFromRegistry()
               .getDisk(
                 msg.project,
@@ -1107,7 +1097,7 @@ class LeoPubsubMessageSubscriber[F[_]](
             // otherwise, only wait for data disk to detach
             _ <- (for {
               _ <-
-                if (dbApp.app.appType == AppType.Galaxy)
+                if (dbApp.appType == AppType.Galaxy)
                   streamUntilDoneOrTimeout(
                     getDiskDetachStatus(postgresOriginalDetachTimestampOpt, getPostgresDisk),
                     50,
@@ -1126,9 +1116,7 @@ class LeoPubsubMessageSubscriber[F[_]](
                 AppError(messageOf(e), ctx.now, ErrorAction.DeleteApp, ErrorSource.Disk, None, Some(ctx.traceId)),
                 Some(msg.appId),
                 false,
-                None,
-                Some(diskId),
-                None
+                Some(diskId)
               )
             }
             deleteDataDisk = deleteDisk(diskId, true).adaptError { case e =>
@@ -1136,34 +1124,29 @@ class LeoPubsubMessageSubscriber[F[_]](
                 AppError(messageOf(e), ctx.now, ErrorAction.DeleteApp, ErrorSource.Disk, None, Some(ctx.traceId)),
                 Some(msg.appId),
                 false,
-                None,
-                None,
                 None
               )
             }
 
             deletePostgresDisk =
-              if (dbApp.app.appType == AppType.Galaxy)
+              if (dbApp.appType == AppType.Galaxy)
                 deleteGalaxyPostgresDiskOnlyInGoogle(msg.project,
                                                      zone,
                                                      msg.appName,
-                                                     dbApp.app.appResources.namespace,
-                                                     dbApp.app.appResources.disk.get.name
+                                                     dbApp.appResources.namespace,
+                                                     dbApp.appResources.disk.get.name
                 )
                   .adaptError { case e =>
-                    PubsubKubernetesError(
-                      AppError(messageOf(e),
-                               ctx.now,
-                               ErrorAction.DeleteApp,
-                               ErrorSource.PostgresDisk,
-                               None,
-                               Some(ctx.traceId)
-                      ),
-                      Some(msg.appId),
-                      false,
-                      None,
-                      None,
-                      None
+                    PubsubKubernetesError(AppError(messageOf(e),
+                                                   ctx.now,
+                                                   ErrorAction.DeleteApp,
+                                                   ErrorSource.PostgresDisk,
+                                                   None,
+                                                   Some(ctx.traceId)
+                                          ),
+                                          Some(msg.appId),
+                                          false,
+                                          None
                     )
                   }
               else F.unit
@@ -1173,14 +1156,14 @@ class LeoPubsubMessageSubscriber[F[_]](
         }
         _ <-
           if (!errorAfterDelete)
-            dbApp.app.status match {
+            dbApp.status match {
               // If the message is resubmitted, and this step has already been run, we don't want to re-notify the app creator and update the deleted timestamp
               case AppStatus.Deleted => F.unit
               case _ =>
                 for {
                   _ <- appQuery.markAsDeleted(msg.appId, ctx.now).transaction.void
-                  petToken <- samService.getPetServiceAccountToken(dbApp.app.auditInfo.creator, msg.project)
-                  _ <- samService.deleteResource(petToken, dbApp.app.samResourceId)
+                  petToken <- samService.getPetServiceAccountToken(dbApp.auditInfo.creator, msg.project)
+                  _ <- samService.deleteResource(petToken, dbApp.samResourceId)
                 } yield ()
             }
           else F.unit
@@ -1191,7 +1174,7 @@ class LeoPubsubMessageSubscriber[F[_]](
       _ <-
         if (sync) task
         else {
-          val toolType = resolveAppType(dbApp.app.appType)
+          val toolType = resolveAppType(dbApp.appType)
           asyncTasks.offer(
             Task(
               ctx.traceId,
@@ -1234,8 +1217,7 @@ class LeoPubsubMessageSubscriber[F[_]](
       _ <- logger.info(ctx.loggingCtx)(
         s"Attempting to clean up resources due to app creation error for app ${appName} in project ${project} due to ${error.getMessage}"
       )
-      // we need to look up the app because we always want to clean up the nodepool associated with an errored app, even if it was pre-created
-      appOpt <- KubernetesServiceDbQueries.getFullAppById(CloudContext.Gcp(project), appId).transaction
+      appOpt <- appQuery.getFullAppById(CloudContext.Gcp(project), appId).transaction
       // note that this will only clean up the disk if it was created as part of this app creation.
       // it should not clean up the disk if it already existed
       _ <- appOpt.traverse { _ =>
@@ -1265,14 +1247,8 @@ class LeoPubsubMessageSubscriber[F[_]](
           // sees Error status without a corresponding APP_ERROR record (which would produce
           // a deterministic "No error messages found for app" in the UI).
           _ <- e.appId.traverse(id => (appErrorQuery.save(id, e.dbError) >> appQuery.markAsErrored(id)).transaction)
-          _ <- e.clusterId.traverse(clusterId =>
-            kubernetesClusterQuery.updateStatus(clusterId, KubernetesClusterStatus.Error).transaction
-          )
           _ <- e.diskId.traverse_(diskId =>
             persistentDiskQuery.updateStatus(diskId, DiskStatus.Failed, ctx.now).transaction
-          )
-          _ <- e.nodepoolId.traverse(nodepoolId =>
-            nodepoolQuery.updateStatus(nodepoolId, NodepoolStatus.Error).transaction
           )
         } yield ()
       case _ =>

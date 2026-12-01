@@ -3,21 +3,12 @@ package org.broadinstitute.dsde.workbench.leonardo.model
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
 import org.broadinstitute.dsde.workbench.google2.{NetworkName, SubnetworkName}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData.{proxyUrlBase, workspaceId}
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{
-  makeKubeCluster,
-  makeService,
-  serviceKind,
-  testApp
-}
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{makeService, serviceKind, testApp}
 import org.broadinstitute.dsde.workbench.leonardo.{
   Chart,
-  CloudContext,
-  IpRange,
-  KubernetesClusterAsyncFields,
   KubernetesService,
   LeoLenses,
   LeonardoTestSuite,
-  NetworkFields,
   ServiceConfig,
   ServiceId,
   ServicePath
@@ -31,17 +22,16 @@ import java.net.URL
 class KubernetesModelSpec extends LeonardoTestSuite with AnyFlatSpecLike {
   "App" should "generate valid GCP proxy urls" in {
     val services = (1 to 3).map(makeService).toList
-    val cluster = makeKubeCluster(1)
     val app = LeoLenses.appToServices.modify(_ => services)(testApp)
-    app.getProxyUrls(cluster, proxyUrlBase) shouldBe Map(
+    app.getProxyUrls(proxyUrlBase) shouldBe Map(
       ServiceName("service1") -> new URL(
-        s"https://leo/proxy/google/v1/apps/${cluster.cloudContext.asString}/${app.appName.value}/service1"
+        s"https://leo/proxy/google/v1/apps/${app.cloudContext.asString}/${app.appName.value}/service1"
       ),
       ServiceName("service2") -> new URL(
-        s"https://leo/proxy/google/v1/apps/${cluster.cloudContext.asString}/${app.appName.value}/service2"
+        s"https://leo/proxy/google/v1/apps/${app.cloudContext.asString}/${app.appName.value}/service2"
       ),
       ServiceName("service3") -> new URL(
-        s"https://leo/proxy/google/v1/apps/${cluster.cloudContext.asString}/${app.appName.value}/service3"
+        s"https://leo/proxy/google/v1/apps/${app.cloudContext.asString}/${app.appName.value}/service3"
       )
     )
   }
@@ -51,11 +41,10 @@ class KubernetesModelSpec extends LeonardoTestSuite with AnyFlatSpecLike {
       ServiceId(-1),
       ServiceConfig(ServiceName("service1"), serviceKind, Some(ServicePath("/")))
     )
-    val cluster = makeKubeCluster(1)
     val app = LeoLenses.appToServices.modify(_ => List(service))(testApp)
-    app.getProxyUrls(cluster, proxyUrlBase) shouldBe Map(
+    app.getProxyUrls(proxyUrlBase) shouldBe Map(
       ServiceName("service1") -> new URL(
-        s"https://leo/proxy/google/v1/apps/${cluster.cloudContext.asString}/${app.appName.value}/"
+        s"https://leo/proxy/google/v1/apps/${app.cloudContext.asString}/${app.appName.value}/"
       )
     )
   }

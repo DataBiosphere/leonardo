@@ -13,10 +13,8 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   AutodeleteThreshold,
   Autopilot,
   CloudContext,
-  KubernetesCluster,
   KubernetesRuntimeConfig,
   LabelMap,
-  Nodepool,
   WorkspaceId
 }
 import org.broadinstitute.dsde.workbench.google2.RegionName
@@ -81,63 +79,58 @@ final case class ListAppResponse(workspaceId: Option[WorkspaceId],
                                  autodeleteThreshold: Option[AutodeleteThreshold]
 )
 
-final case class GetAppResult(cluster: KubernetesCluster, nodepool: Nodepool, app: App)
-
 object ListAppResponse {
-  def fromCluster(c: KubernetesCluster, proxyUrlBase: String, labelsToReturn: List[String]): List[ListAppResponse] =
-    c.nodepools.flatMap(n =>
-      n.apps.map { a =>
-        ListAppResponse(
-          a.workspaceId,
-          c.cloudContext,
-          c.region,
-          KubernetesRuntimeConfig(
-            n.numNodes,
-            n.machineType,
-            n.autoscalingEnabled
-          ),
-          a.autopilot,
-          a.errors,
-          a.status,
-          a.getProxyUrls(c, proxyUrlBase),
-          a.appName,
-          a.appType,
-          a.chart.name,
-          a.appResources.disk.map(_.name),
-          a.auditInfo,
-          a.appAccessScope,
-          a.labels.filter(l => labelsToReturn.contains(l._1)),
-          a.autodelete.autodeleteEnabled,
-          a.autodelete.autodeleteThreshold
-        )
-      }
+  def fromApp(a: App,
+              region: RegionName,
+              kubernetesRuntimeConfig: KubernetesRuntimeConfig,
+              proxyUrlBase: String,
+              labelsToReturn: List[String]
+  ): ListAppResponse =
+    ListAppResponse(
+      a.workspaceId,
+      a.cloudContext,
+      region,
+      kubernetesRuntimeConfig,
+      a.autopilot,
+      a.errors,
+      a.status,
+      a.getProxyUrls(proxyUrlBase),
+      a.appName,
+      a.appType,
+      a.chart.name,
+      a.appResources.disk.map(_.name),
+      a.auditInfo,
+      a.appAccessScope,
+      a.labels.filter(l => labelsToReturn.contains(l._1)),
+      a.autodelete.autodeleteEnabled,
+      a.autodelete.autodeleteThreshold
     )
 }
 
 object GetAppResponse {
-  def fromDbResult(appResult: GetAppResult, proxyUrlBase: String): GetAppResponse =
+  def fromApp(app: App,
+              region: RegionName,
+              kubernetesRuntimeConfig: KubernetesRuntimeConfig,
+              proxyUrlBase: String
+  ): GetAppResponse =
     GetAppResponse(
-      appResult.app.workspaceId,
-      appResult.app.appName,
-      appResult.cluster.cloudContext,
-      appResult.cluster.region,
-      KubernetesRuntimeConfig(
-        appResult.nodepool.numNodes,
-        appResult.nodepool.machineType,
-        appResult.nodepool.autoscalingEnabled
-      ),
-      appResult.app.autopilot,
-      appResult.app.errors,
-      appResult.app.status,
-      appResult.app.getProxyUrls(appResult.cluster, proxyUrlBase),
-      appResult.app.appResources.disk.map(_.name),
-      appResult.app.customEnvironmentVariables,
-      appResult.app.auditInfo,
-      appResult.app.appType,
-      appResult.app.chart.name,
-      appResult.app.appAccessScope,
-      appResult.app.labels,
-      appResult.app.autodelete.autodeleteEnabled,
-      appResult.app.autodelete.autodeleteThreshold
+      app.workspaceId,
+      app.appName,
+      app.cloudContext,
+      region,
+      kubernetesRuntimeConfig,
+      app.autopilot,
+      app.errors,
+      app.status,
+      app.getProxyUrls(proxyUrlBase),
+      app.appResources.disk.map(_.name),
+      app.customEnvironmentVariables,
+      app.auditInfo,
+      app.appType,
+      app.chart.name,
+      app.appAccessScope,
+      app.labels,
+      app.autodelete.autodeleteEnabled,
+      app.autodelete.autodeleteThreshold
     )
 }

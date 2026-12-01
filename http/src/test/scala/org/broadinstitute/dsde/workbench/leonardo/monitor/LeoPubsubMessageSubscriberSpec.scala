@@ -34,12 +34,7 @@ import org.broadinstitute.dsde.workbench.util2.InstanceName
 import org.broadinstitute.dsde.workbench.leonardo.AppRestore
 import org.broadinstitute.dsde.workbench.leonardo.AsyncTaskProcessor.Task
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{
-  makeApp,
-  makeKubeCluster,
-  makeNodepool,
-  makeService
-}
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{makeApp, makeCloudContext, makeService}
 import org.broadinstitute.dsde.workbench.leonardo.RuntimeImageType.BootSource
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
@@ -898,12 +893,11 @@ class LeoPubsubMessageSubscriberSpec
 
   it should "handle create app message" in isolatedDbTest {
 
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
     val disk = makePersistentDisk(Some(DiskName("disk1")), Some(FormattedBy.Galaxy))
       .save()
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -915,35 +909,20 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster1.id).transaction
-      getCluster = clusterOpt.get
-      getAppOpt <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
+      getAppOpt <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
         .transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
       appRestore <- persistentDiskQuery.getAppDiskRestore(savedApp1.appResources.disk.get.id).transaction
     } yield {
-      getCluster.status shouldBe KubernetesClusterStatus.Running
-      getCluster.nodepools.size shouldBe 2
-      // Galaxy VM path does not create/poll GKE nodepools — their status stays Unspecified
-      getCluster.nodepools.filter(_.isDefault).head.status shouldBe NodepoolStatus.Unspecified
-      getApp.app.errors shouldBe List.empty
-      getApp.app.status shouldBe AppStatus.Running
-      getApp.app.appResources.kubernetesServiceAccountName shouldBe Some(
+      getApp.errors shouldBe List.empty
+      getApp.status shouldBe AppStatus.Running
+      getApp.appResources.kubernetesServiceAccountName shouldBe Some(
         ServiceAccountName("gxy-ksa")
       )
-      getApp.cluster.status shouldBe KubernetesClusterStatus.Running
-      // Galaxy VM path does not create/poll GKE nodepools — their status stays Unspecified
-      getApp.nodepool.status shouldBe NodepoolStatus.Unspecified
-      // Galaxy VM path stores external IP as loadBalancerIp (proxy uses external IP because Leo VPC ≠ user VPC); network fields are not populated
-      getApp.cluster.asyncFields shouldBe Some(
-        KubernetesClusterAsyncFields(IP("1.2.3.4"),
-                                     IP(""),
-                                     NetworkFields(NetworkName(""), SubnetworkName(""), IpRange(""))
-        )
-      )
+      getApp.hostIp shouldBe Some(IP("1.2.3.4"))
       getDisk.status shouldBe DiskStatus.Ready
       // Galaxy VM path: GalaxyVmInterpreter.createAndPollApp calls updateLastUsedBy, so appRestore is
       // AppRestore.Other (no PVC ID — VM-based Galaxy has no Kubernetes PVC).
@@ -960,10 +939,8 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(disk.id),
@@ -986,13 +963,11 @@ class LeoPubsubMessageSubscriberSpec
 
   it should "be able to create multiple apps in a cluster" in isolatedDbTest {
 
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    val savedNodepool2 = makeNodepool(2, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
     val disk1 = makePersistentDisk(Some(DiskName("disk1"))).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val disk2 = makePersistentDisk(Some(DiskName("disk2"))).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1002,7 +977,7 @@ class LeoPubsubMessageSubscriberSpec
         )
       )
       .save()
-    val makeApp2 = makeApp(2, savedNodepool2.id)
+    val makeApp2 = makeApp(2, cloudContext1)
     val savedApp2 = makeApp2
       .copy(appResources =
         makeApp2.appResources.copy(
@@ -1014,35 +989,24 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      getAppOpt1 <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
+      getAppOpt1 <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
         .transaction
-      getAppOpt2 <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp2.appName)
+      getAppOpt2 <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp2.appName)
         .transaction
       getApp1 = getAppOpt1.get
       getApp2 = getAppOpt2.get
     } yield {
-      getApp1.cluster.status shouldBe KubernetesClusterStatus.Running
-      getApp2.cluster.status shouldBe KubernetesClusterStatus.Running
-      // Galaxy VM path does not create/poll GKE nodepools — their status stays Unspecified
-      getApp1.nodepool.status shouldBe NodepoolStatus.Unspecified
-      getApp2.nodepool.status shouldBe NodepoolStatus.Unspecified
-      getApp1.app.errors shouldBe List()
-      getApp1.app.status shouldBe AppStatus.Running
-      getApp1.app.appResources.kubernetesServiceAccountName shouldBe Some(
+      getApp1.errors shouldBe List()
+      getApp1.status shouldBe AppStatus.Running
+      getApp1.appResources.kubernetesServiceAccountName shouldBe Some(
         ServiceAccountName("gxy-ksa")
       )
-      // Galaxy VM path stores external IP as loadBalancerIp (proxy uses external IP because Leo VPC ≠ user VPC); network fields are not populated
-      getApp1.cluster.asyncFields shouldBe Some(
-        KubernetesClusterAsyncFields(IP("1.2.3.4"),
-                                     IP(""),
-                                     NetworkFields(NetworkName(""), SubnetworkName(""), IpRange(""))
-        )
-      )
-      getApp2.app.errors shouldBe List()
-      getApp2.app.status shouldBe AppStatus.Running
-      getApp2.app.appResources.kubernetesServiceAccountName shouldBe Some(
+      getApp1.hostIp shouldBe Some(IP("1.2.3.4"))
+      getApp2.errors shouldBe List()
+      getApp2.status shouldBe AppStatus.Running
+      getApp2.appResources.kubernetesServiceAccountName shouldBe Some(
         ServiceAccountName("gxy-ksa")
       )
     }
@@ -1056,10 +1020,8 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
         msg1 = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(disk1.id),
@@ -1072,8 +1034,7 @@ class LeoPubsubMessageSubscriberSpec
           Some(GcsBucketName("fc-bucket"))
         )
         msg2 = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateNodepool(savedNodepool2.id)),
+          cloudContext1.value,
           savedApp2.id,
           savedApp2.appName,
           Some(disk2.id),
@@ -1095,20 +1056,19 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "handle error in createApp if createDisk is specified with no disk" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).save()
+    val cloudContext1 = makeCloudContext(1)
+    val savedApp1 = makeApp(1, cloudContext1).save()
     val mockAckConsumer = mock[AckHandler]
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
+      getAppOpt <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
         .transaction
       getApp = getAppOpt.get
     } yield {
-      getApp.app.errors.size shouldBe 1
-      getApp.app.errors.map(_.action) should contain(ErrorAction.CreateApp)
-      getApp.app.errors.map(_.source) should contain(ErrorSource.Disk)
+      getApp.errors.size shouldBe 1
+      getApp.errors.map(_.action) should contain(ErrorAction.CreateApp)
+      getApp.errors.map(_.source) should contain(ErrorSource.Disk)
     }
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue, diskService = makeDetachingDiskInterp())
@@ -1116,8 +1076,7 @@ class LeoPubsubMessageSubscriberSpec
       for {
         tr <- traceId.ask[TraceId]
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateNodepool(savedNodepool1.id)),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(DiskId(-1)),
@@ -1141,10 +1100,9 @@ class LeoPubsubMessageSubscriberSpec
   // delete app and not delete disk when specified
   // update app status and disk id
   it should "delete app and not delete disk when diskId not specified" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
     val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1155,15 +1113,14 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries.getFullAppById(savedCluster1.cloudContext, savedApp1.id).transaction
+      getAppOpt <- appQuery.getFullAppById(cloudContext1, savedApp1.id).transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      getApp.app.errors.size shouldBe 0
-      getApp.app.status shouldBe AppStatus.Deleted
-      getApp.app.appResources.disk shouldBe None
-      getApp.nodepool.status shouldBe savedNodepool1.status
+      getApp.errors.size shouldBe 0
+      getApp.status shouldBe AppStatus.Deleted
+      getApp.appResources.disk shouldBe None
       getDisk.status shouldBe DiskStatus.Ready
     }
 
@@ -1178,12 +1135,7 @@ class LeoPubsubMessageSubscriberSpec
 
     val res = for {
       tr <- traceId.ask[TraceId]
-      msg = DeleteAppMessage(savedApp1.id,
-                             savedApp1.appName,
-                             savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                             None,
-                             Some(tr)
-      )
+      msg = DeleteAppMessage(savedApp1.id, savedApp1.appName, cloudContext1.value, None, Some(tr))
       asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
       _ <- leoSubscriber.handleDeleteAppMessage(msg)
       _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
@@ -1193,14 +1145,13 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "delete app and delete disk when diskId specified" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
     val disk = makePersistentDisk(None)
       .copy(status = DiskStatus.Deleting)
       .save()
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1211,15 +1162,14 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries.getFullAppById(savedCluster1.cloudContext, savedApp1.id).transaction
+      getAppOpt <- appQuery.getFullAppById(cloudContext1, savedApp1.id).transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      getApp.app.errors shouldBe List()
-      getApp.app.status shouldBe AppStatus.Deleted
-      getApp.app.appResources.disk shouldBe None
-      getApp.nodepool.status shouldBe savedNodepool1.status
+      getApp.errors shouldBe List()
+      getApp.status shouldBe AppStatus.Deleted
+      getApp.appResources.disk shouldBe None
       getDisk.status shouldBe DiskStatus.Deleted
     }
 
@@ -1238,12 +1188,7 @@ class LeoPubsubMessageSubscriberSpec
 
     val res = for {
       tr <- traceId.ask[TraceId]
-      msg = DeleteAppMessage(savedApp1.id,
-                             savedApp1.appName,
-                             savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                             Some(disk.id),
-                             Some(tr)
-      )
+      msg = DeleteAppMessage(savedApp1.id, savedApp1.appName, cloudContext1.value, Some(disk.id), Some(tr))
       asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
       _ <- leoSubscriber.handleDeleteAppMessage(msg)
       _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
@@ -1253,20 +1198,18 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "handle an error in delete app" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).save()
+    val cloudContext1 = makeCloudContext(1)
+    val savedApp1 = makeApp(1, cloudContext1).save()
     val mockAckConsumer = mock[AckHandler]
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries.getFullAppById(savedCluster1.cloudContext, savedApp1.id).transaction
+      getAppOpt <- appQuery.getFullAppById(cloudContext1, savedApp1.id).transaction
       getApp = getAppOpt.get
     } yield {
-      getApp.app.errors.size shouldBe 1
-      getApp.app.status shouldBe AppStatus.Error
-      getApp.app.errors.map(_.action) should contain(ErrorAction.DeleteApp)
-      getApp.app.errors.map(_.source) should contain(ErrorSource.App)
-      getApp.nodepool.status shouldBe NodepoolStatus.Unspecified
+      getApp.errors.size shouldBe 1
+      getApp.status shouldBe AppStatus.Error
+      getApp.errors.map(_.action) should contain(ErrorAction.DeleteApp)
+      getApp.errors.map(_.source) should contain(ErrorSource.App)
     }
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val galaxyVmAlg = new MockGalaxyVmAlgebra {
@@ -1278,12 +1221,7 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        msg = DeleteAppMessage(savedApp1.id,
-                               savedApp1.appName,
-                               savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                               None,
-                               Some(tr)
-        )
+        msg = DeleteAppMessage(savedApp1.id, savedApp1.appName, cloudContext1.value, None, Some(tr))
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
         _ <- leoSubscriber.messageHandler(ReceivedMessage(msg, None, instantTimestamp, mockAckConsumer))
         _ <- withInfiniteStream(asyncTaskProcessor.process, assertions)
@@ -1295,9 +1233,8 @@ class LeoPubsubMessageSubscriberSpec
 
   it should "be able to create app with a pre-created nodepool" in isolatedDbTest {
     val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val savedCluster1 = makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).copy(status = NodepoolStatus.Running).save()
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val cloudContext1 = makeCloudContext(1)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1309,26 +1246,18 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster1.id).transaction
-      getCluster = clusterOpt.get
-      getAppOpt <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
+      getAppOpt <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
         .transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      getCluster.status shouldBe KubernetesClusterStatus.Running
-      getCluster.nodepools.size shouldBe 2
-      // we shouldn't update the default nodepool status here, its already created
-      getCluster.nodepools.filter(_.isDefault).head.status shouldBe NodepoolStatus.Unspecified
-      getApp.app.errors shouldBe List()
-      getApp.app.status shouldBe AppStatus.Running
-      getApp.app.appResources.kubernetesServiceAccountName shouldBe Some(
+      getApp.errors shouldBe List()
+      getApp.status shouldBe AppStatus.Running
+      getApp.appResources.kubernetesServiceAccountName shouldBe Some(
         ServiceAccountName("gxy-ksa")
       )
-      getApp.cluster.status shouldBe KubernetesClusterStatus.Running
-      getApp.nodepool.status shouldBe NodepoolStatus.Running
       getDisk.status shouldBe DiskStatus.Ready
     }
 
@@ -1344,8 +1273,7 @@ class LeoPubsubMessageSubscriberSpec
       for {
         tr <- traceId.ask[TraceId]
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          None,
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(disk.id),
@@ -1367,11 +1295,10 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "clean-up google resources on error" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
     val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1386,16 +1313,16 @@ class LeoPubsubMessageSubscriberSpec
     var deleteCalled = false
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries
-        .getFullAppById(savedCluster1.cloudContext, savedApp1.id)
+      getAppOpt <- appQuery
+        .getFullAppById(cloudContext1, savedApp1.id)
         .transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      getApp.app.errors.size shouldBe 1
-      getApp.app.status shouldBe AppStatus.Error
-      getApp.app.auditInfo.destroyedDate shouldBe None
+      getApp.errors.size shouldBe 1
+      getApp.status shouldBe AppStatus.Error
+      getApp.auditInfo.destroyedDate shouldBe None
       getDisk.status shouldBe DiskStatus.Deleted
       deleteCalled shouldBe true
     }
@@ -1419,10 +1346,8 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(disk.id),
@@ -1443,11 +1368,10 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "not delete a disk that already existing when app errors out" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
     val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1458,19 +1382,15 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster1.id).transaction
-      getCluster = clusterOpt.get
-      getAppOpt <- KubernetesServiceDbQueries
-        .getFullAppById(savedCluster1.cloudContext, savedApp1.id)
+      getAppOpt <- appQuery
+        .getFullAppById(cloudContext1, savedApp1.id)
         .transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      // The non-default nodepool should still be there, as it is not deleted on app deletion
-      getCluster.nodepools.size shouldBe 2
-      getApp.app.errors.size shouldBe 1
-      getApp.app.status shouldBe AppStatus.Error
+      getApp.errors.size shouldBe 1
+      getApp.status shouldBe AppStatus.Error
       getDisk.status shouldBe disk.status
     }
 
@@ -1488,12 +1408,8 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(
-            ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)
-          ),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           None,
@@ -1514,11 +1430,10 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "be idempotent for create app" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
     val disk = makePersistentDisk(None).save().unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val makeApp1 = makeApp(1, savedNodepool1.id)
+    val makeApp1 = makeApp(1, cloudContext1)
     val savedApp1 = makeApp1
       .copy(appResources =
         makeApp1.appResources.copy(
@@ -1530,34 +1445,19 @@ class LeoPubsubMessageSubscriberSpec
       .save()
 
     val assertions = for {
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster1.id).transaction
-      getCluster = clusterOpt.get
-      getAppOpt <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
+      getAppOpt <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
         .transaction
       getApp = getAppOpt.get
       getDiskOpt <- persistentDiskQuery.getById(savedApp1.appResources.disk.get.id).transaction
       getDisk = getDiskOpt.get
     } yield {
-      getCluster.status shouldBe KubernetesClusterStatus.Running
-      getCluster.nodepools.size shouldBe 2
-      // Galaxy VM path does not create/poll GKE nodepools — their status stays Unspecified
-      getCluster.nodepools.filter(_.isDefault).head.status shouldBe NodepoolStatus.Unspecified
-      getApp.app.errors shouldBe List()
-      getApp.app.status shouldBe AppStatus.Running
-      getApp.app.appResources.kubernetesServiceAccountName shouldBe Some(
+      getApp.errors shouldBe List()
+      getApp.status shouldBe AppStatus.Running
+      getApp.appResources.kubernetesServiceAccountName shouldBe Some(
         ServiceAccountName("gxy-ksa")
       )
-      getApp.cluster.status shouldBe KubernetesClusterStatus.Running
-      // Galaxy VM path does not create/poll GKE nodepools — their status stays Unspecified
-      getApp.nodepool.status shouldBe NodepoolStatus.Unspecified
-      // Galaxy VM path stores external IP as loadBalancerIp (proxy uses external IP because Leo VPC ≠ user VPC); network fields are not populated
-      getApp.cluster.asyncFields shouldBe Some(
-        KubernetesClusterAsyncFields(IP("1.2.3.4"),
-                                     IP(""),
-                                     NetworkFields(NetworkName(""), SubnetworkName(""), IpRange(""))
-        )
-      )
+      getApp.hostIp shouldBe Some(IP("1.2.3.4"))
       getDisk.status shouldBe DiskStatus.Ready
     }
 
@@ -1572,10 +1472,8 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        dummyNodepool = savedCluster1.nodepools.filter(_.isDefault).head
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateClusterAndNodepool(savedCluster1.id, dummyNodepool.id, savedNodepool1.id)),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(disk.id),
@@ -1599,17 +1497,15 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "be idempotent for delete app" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).save()
+    val cloudContext1 = makeCloudContext(1)
+    val savedApp1 = makeApp(1, cloudContext1).save()
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries.getFullAppById(savedCluster1.cloudContext, savedApp1.id).transaction
+      getAppOpt <- appQuery.getFullAppById(cloudContext1, savedApp1.id).transaction
       getApp = getAppOpt.get
     } yield {
-      getApp.app.errors.size shouldBe 0
-      getApp.app.status shouldBe AppStatus.Deleted
-      getApp.nodepool.status shouldBe savedNodepool1.status
+      getApp.errors.size shouldBe 0
+      getApp.status shouldBe AppStatus.Deleted
     }
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val leoSubscriber = makeLeoSubscriber(asyncTaskQueue = queue, diskService = makeDetachingDiskInterp())
@@ -1621,12 +1517,7 @@ class LeoPubsubMessageSubscriberSpec
     val res =
       for {
         tr <- traceId.ask[TraceId]
-        msg = DeleteAppMessage(savedApp1.id,
-                               savedApp1.appName,
-                               savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                               None,
-                               Some(tr)
-        )
+        msg = DeleteAppMessage(savedApp1.id, savedApp1.appName, cloudContext1.value, None, Some(tr))
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
         // send message twice
         _ <- leoSubscriber.handleDeleteAppMessage(msg)
@@ -1674,20 +1565,19 @@ class LeoPubsubMessageSubscriberSpec
   }
 
   it should "create a metric for a successful and failed condition" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
-    val savedApp1 = makeApp(1, savedNodepool1.id).save()
+    val cloudContext1 = makeCloudContext(1)
+    val savedApp1 = makeApp(1, cloudContext1).save()
     val mockAckConsumer = mock[AckHandler]
 
     val assertions = for {
-      getAppOpt <- KubernetesServiceDbQueries
-        .getActiveFullAppByName(savedCluster1.cloudContext, savedApp1.appName)
+      getAppOpt <- appQuery
+        .getActiveFullAppByName(cloudContext1, savedApp1.appName)
         .transaction
       getApp = getAppOpt.get
     } yield {
-      getApp.app.errors.size shouldBe 1
-      getApp.app.errors.map(_.action) should contain(ErrorAction.CreateApp)
-      getApp.app.errors.map(_.source) should contain(ErrorSource.Disk)
+      getApp.errors.size shouldBe 1
+      getApp.errors.map(_.action) should contain(ErrorAction.CreateApp)
+      getApp.errors.map(_.source) should contain(ErrorSource.Disk)
     }
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
@@ -1699,8 +1589,7 @@ class LeoPubsubMessageSubscriberSpec
       for {
         tr <- traceId.ask[TraceId]
         msg = CreateAppMessage(
-          savedCluster1.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-          Some(ClusterNodepoolAction.CreateNodepool(savedNodepool1.id)),
+          cloudContext1.value,
           savedApp1.id,
           savedApp1.appName,
           Some(DiskId(-1)),

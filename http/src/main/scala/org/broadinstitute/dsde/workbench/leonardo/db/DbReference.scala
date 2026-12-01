@@ -118,8 +118,7 @@ object DataAccess {
       TableQuery[AppErrorTable].delete andThen
       TableQuery[AppUsageTable].delete andThen
       TableQuery[AppTable].delete andThen
-      TableQuery[NodepoolTable].delete andThen
-      TableQuery[KubernetesClusterTable].delete andThen
+      galaxyVmPlaceholderQuery.deleteAll andThen
       persistentDiskQuery.tableQuery.delete
 
   def sqlDBStatus() =

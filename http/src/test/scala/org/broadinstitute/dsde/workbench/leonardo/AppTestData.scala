@@ -1,41 +1,24 @@
 package org.broadinstitute.dsde.workbench.leonardo
 
-import org.broadinstitute.dsde.workbench.google2.GKEModels.{KubernetesClusterName, NodepoolName}
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{
   NamespaceName,
   ServiceAccountName,
   ServiceName
 }
-import org.broadinstitute.dsde.workbench.google2.{Location, MachineTypeName, RegionName}
+import org.broadinstitute.dsde.workbench.google2.{MachineTypeName, RegionName}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
-import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.dummyDate
-import org.broadinstitute.dsde.workbench.model.IP
-import org.broadinstitute.dsde.workbench.leonardo.http.{CreateAppRequest, GetAppResponse, GetAppResult, ListAppResponse}
+import org.broadinstitute.dsde.workbench.leonardo.http.{CreateAppRequest, GetAppResponse, ListAppResponse}
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
 
 import java.util.UUID
 
-object KubernetesTestData {
-  val kubeName0 = KubernetesClusterName("clustername00")
-  val kubeName1 = KubernetesClusterName("clustername01")
-
+object AppTestData {
   val appSamId = AppSamResourceId("067e2867-5d4a-47f3-a53c-fd711529b289", None)
   val sharedAppSamId =
     AppSamResourceId("067e2867-5d4a-47f3-a53c-fd711529b290", Some(AppAccessScope.WorkspaceShared))
-  val location = Location("us-central1-a")
   val region = RegionName("us-central1")
-
-  val loadBalancerIp = IP("0.0.0.0")
-  val apiServerIp = IP("1.2.3.4")
-  val namespace0 = NamespaceName("namespace00")
-  val namespace1 = NamespaceName("namespace01")
-
-  val nodepoolName0 = NodepoolName("nodepoolname00")
-  val nodepoolName1 = NodepoolName("nodepoolname01")
-
-  val autoscalingConfig = AutoscalingConfig(AutoscalingMin(1), AutoscalingMax(2))
 
   val galaxyApp = AppType.Galaxy
 
@@ -45,15 +28,13 @@ object KubernetesTestData {
 
   val galaxyReleasePrefix = "gxy-release"
 
-  val ingressChartName = ChartName("stable/nginx-ingress")
-  val ingressChartVersion = ChartVersion("1.41.3")
-  val ingressChart = Chart(ingressChartName, ingressChartVersion)
-
   val serviceKind = KubernetesServiceKindName("ClusterIP")
+
+  val appMachineType = MachineTypeName("n1-standard-4")
 
   val kubernetesRuntimeConfig = KubernetesRuntimeConfig(
     NumNodes(2),
-    MachineTypeName("n1-standard-4"),
+    appMachineType,
     true
   )
 
@@ -75,74 +56,23 @@ object KubernetesTestData {
   val customEnvironmentVariables =
     Map("WORKSPACE_NAME" -> "testWorkspace", "RELAY_HYBRID_CONNECTION_NAME" -> s"app1-${workspaceId.value}")
 
-  val testCluster = makeKubeCluster(1)
-  val testNodepool = makeNodepool(1, testCluster.id)
-  val testApp = makeApp(1, testNodepool.id)
+  val testApp = makeApp(1)
 
-  val getAppResponse =
-    GetAppResponse.fromDbResult(
-      GetAppResult(
-        testCluster,
-        testNodepool,
-        testApp
-      ),
-      "https://leo/proxy/"
-    )
+  // What the app service returns for a Galaxy VM app
+  val vmRuntimeConfig = KubernetesRuntimeConfig(NumNodes(1), appMachineType, false)
+
+  val getAppResponse = GetAppResponse.fromApp(testApp, region, vmRuntimeConfig, "https://leo/proxy/")
 
   val listAppResponse =
-    ListAppResponse
-      .fromCluster(testCluster.copy(nodepools = List(testNodepool.copy(apps = List(testApp)))),
-                   "https://leo/proxy/",
-                   List.empty
-      )
-      .toVector
+    Vector(ListAppResponse.fromApp(testApp, region, vmRuntimeConfig, "https://leo/proxy/", List.empty))
 
-  def makeNodepool(index: Int,
-                   clusterId: KubernetesClusterLeoId,
-                   prefix: String = "",
-                   isDefault: Boolean = false,
-                   status: NodepoolStatus = NodepoolStatus.Unspecified
-  ) = {
-    val name = NodepoolName(prefix + "nodepoolname" + index)
-    Nodepool(
-      NodepoolLeoId(-1), // will be replaced
-      clusterId,
-      name,
-      status,
-      auditInfo.copy(dateAccessed = dummyDate),
-      MachineTypeName("n1-standard-4"),
-      NumNodes(if (isDefault) 1 else 2),
-      !isDefault,
-      if (isDefault) None else Some(AutoscalingConfig(AutoscalingMin(0), AutoscalingMax(2))),
-      List(),
-      isDefault
-    )
-  }
-
-  def makeKubeCluster(index: Int,
-                      withDefaultNodepool: Boolean = true,
-                      status: KubernetesClusterStatus = KubernetesClusterStatus.Unspecified
-  ): KubernetesCluster = {
-    val name = KubernetesClusterName("kubecluster" + index)
-    val uniqueCloudContextGcp = CloudContext.Gcp(GoogleProject(project.value + index))
-    KubernetesCluster(
-      KubernetesClusterLeoId(-1),
-      uniqueCloudContextGcp,
-      name,
-      location,
-      region,
-      status,
-      ingressChart,
-      auditInfo,
-      None,
-      List(makeNodepool(index, KubernetesClusterLeoId(-1), "cluster", withDefaultNodepool))
-    )
-  }
+  // A distinct cloud context per index, so that apps of different fixtures do not collide
+  def makeCloudContext(index: Int): CloudContext.Gcp = CloudContext.Gcp(GoogleProject(project.value + index))
 
   def makeNamespace(index: Int, prefix: String = ""): NamespaceName = NamespaceName(prefix + "namespace" + index)
 
   def makeApp(index: Int,
-              nodepoolId: NodepoolLeoId,
+              cloudContext: CloudContext = cloudContextGcp,
               customEnvironmentVariables: Map[String, String] = customEnvironmentVariables,
               status: AppStatus = AppStatus.Unspecified,
               appType: AppType = galaxyApp,
@@ -163,7 +93,7 @@ object KubernetesTestData {
     }
     App(
       AppId(-1),
-      nodepoolId,
+      cloudContext,
       appType,
       name,
       None,
@@ -187,6 +117,8 @@ object KubernetesTestData {
       Some(1),
       Autodelete(autodeleteEnabled, autodeleteThreshold),
       None,
+      None,
+      Some(appMachineType),
       None
     )
   }

@@ -62,7 +62,7 @@ class AutoDeleteAppMonitor[F[_]](
           } yield ()
         } else {
           for {
-            _ <- KubernetesServiceDbQueries.markPreDeleting(a.id).transaction
+            _ <- appQuery.markPreDeleting(a.id).transaction
             deleteMessage = DeleteAppMessage(
               a.id,
               a.appName,

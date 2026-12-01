@@ -176,7 +176,6 @@ object CommonTestData {
   val networkName = NetworkName("default")
   val subNetworkName = SubnetworkName("default")
   val ipRange = IpRange("0.0.0.0/20")
-  val networkFields = NetworkFields(networkName, subNetworkName, ipRange)
 
   val serviceAccount = WorkbenchEmail("testServiceAccount@example.com")
 

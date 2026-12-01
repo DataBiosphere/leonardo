@@ -2,28 +2,31 @@ package org.broadinstitute.dsde.workbench.leonardo
 package db
 
 import akka.http.scaladsl.model.StatusCodes
+import cats.data.Chain
 import cats.syntax.all._
+import org.broadinstitute.dsde.workbench.google2.{MachineTypeName, ZoneName}
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceAccountName}
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
 import org.broadinstitute.dsde.workbench.leonardo.db.DBIOInstances._
 import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.api._
-import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.dummyDate
+import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.{dummyDate, ColumnDecodingException}
 import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.mappedColumnImplicits._
 import org.broadinstitute.dsde.workbench.leonardo.http.WORKSPACE_NAME_KEY
 import org.broadinstitute.dsde.workbench.leonardo.model.LeoException
 import org.broadinstitute.dsde.workbench.leonardo.monitor.AppToAutoDelete
-import org.broadinstitute.dsde.workbench.model.google.GcsBucketName
-import org.broadinstitute.dsde.workbench.model.{TraceId, WorkbenchEmail}
+import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProject}
+import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
 import org.broadinstitute.dsp.Release
 import org.http4s.Uri
 import slick.lifted.Tag
 
-import java.sql.SQLIntegrityConstraintViolationException
 import java.time.Instant
 import scala.concurrent.ExecutionContext
 
 final case class AppRecord(id: AppId,
-                           nodepoolId: NodepoolLeoId,
+                           // References the placeholder NODEPOOL row, see galaxyVmPlaceholderQuery
+                           nodepoolId: Long,
+                           cloudContext: CloudContext,
                            appType: AppType,
                            appName: AppName,
                            appAccessScope: Option[AppAccessScope],
@@ -50,7 +53,7 @@ final case class AppRecord(id: AppId,
 class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
   // unique (appName, nodepoolId, workspaceId, destroyedDate)
   def id = column[AppId]("id", O.PrimaryKey, O.AutoInc)
-  def nodepoolId = column[NodepoolLeoId]("nodepoolId")
+  def nodepoolId = column[Long]("nodepoolId")
   def appType = column[AppType]("appType", O.Length(254))
   def appName = column[AppName]("appName", O.Length(254))
   def appAccessScope = column[Option[AppAccessScope]]("appAccessScope", O.Length(254))
@@ -80,7 +83,6 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
   def memory = column[Option[Int]]("memory")
   def ephemeralStorage = column[Option[Int]]("ephemeralStorage")
   def bucketNameToMount = column[Option[GcsBucketName]]("bucketNameToMount")
-  // Not part of AppRecord (its tuple is at the 22-element limit); written by save and read by queries directly.
   def cloudProvider = column[Option[CloudProvider]]("cloudProvider", O.Length(50))
   def cloudContextDb = column[Option[CloudContextDb]]("cloudContext", O.Length(254))
 
@@ -108,7 +110,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
       // combine these values to allow tuple creation; longer than 22 elements is not allowed
       (autodeleteEnabled, autodeleteThreshold),
       (autopilotEnabled, computeClass, cpu, memory, ephemeralStorage),
-      bucketNameToMount
+      (bucketNameToMount, cloudProvider, cloudContextDb)
     ) <> ({
       case (
             id,
@@ -132,11 +134,15 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
             numOfReplicas,
             autodelete,
             autopilot,
-            bucketNameToMount
+            (bucketNameToMount, _, cloudContextDb)
           ) =>
         AppRecord(
           id,
           nodepoolId,
+          // Reads filter out rows without a cloud context, see supportedAppQuery
+          cloudContextDb
+            .map(c => CloudContext.Gcp(GoogleProject(c.value)): CloudContext)
+            .getOrElse(throw ColumnDecodingException(s"app ${id.id} has no cloud context")),
           appType,
           appName,
           appAccessScope,
@@ -204,7 +210,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
           // combine these values to allow tuple creation; longer than 22 elements is not allowed
           (r.autodelete.autodeleteEnabled, r.autodelete.autodeleteThreshold),
           (r.autopilot.isDefined, autopilotComputeClass, autopilotCpu, autopilotMemory, autopilotEphemeralStorage),
-          r.bucketNameToMount
+          (r.bucketNameToMount, Some(r.cloudContext.cloudProvider), Some(r.cloudContext.asCloudContextDb))
         )
       )
     })
@@ -216,11 +222,13 @@ object appQuery extends TableQuery(new AppTable(_)) {
                    labels: LabelMap,
                    namespace: NamespaceName,
                    disk: Option[PersistentDisk],
-                   errors: List[AppError]
+                   errors: List[AppError],
+                   machineType: Option[MachineTypeName],
+                   hostIp: Option[IP]
   ): App =
     App(
       app.id,
-      app.nodepoolId,
+      app.cloudContext,
       app.appType,
       app.appName,
       app.appAccessScope,
@@ -244,85 +252,70 @@ object appQuery extends TableQuery(new AppTable(_)) {
       app.numOfReplicas,
       app.autodelete,
       app.autopilot,
-      app.bucketNameToMount
+      app.bucketNameToMount,
+      machineType,
+      hostIp
     )
 
   def save(saveApp: SaveApp, traceId: Option[TraceId])(implicit ec: ExecutionContext): DBIO[App] = {
-    val namespaceName = saveApp.app.appResources.namespace
+    val app = saveApp.app
+    val namespaceName = app.appResources.namespace
     for {
-      nodepool <- nodepoolQuery
-        .getMinimalById(saveApp.app.nodepoolId)
-        .flatMap(nodepoolOpt =>
-          nodepoolOpt.fold[DBIO[Nodepool]](
-            DBIO.failed(
-              new SQLIntegrityConstraintViolationException(
-                "Apps must be saved with a nodepool ID that exists in the DB. FK_APP_NODEPOOL_ID"
-              )
-            )
-          )(DBIO.successful(_))
-        )
-
-      cluster <- kubernetesClusterQuery
-        .getMinimalClusterById(nodepool.clusterId)
-        .flatMap(clusterOpt =>
-          clusterOpt.fold[DBIO[KubernetesCluster]](
-            DBIO.failed(
-              new SQLIntegrityConstraintViolationException(
-                "Apps must be saved with a nodepool that has a cluster ID that exists in the DB. FK_NODEPOOL_CLUSTER_ID"
-              )
-            )
-          )(DBIO.successful(_))
-        )
-
       // v1 apps are unique by (appName, cloudContext)
       // v2 apps are unique by (appName, workspace) - deprecated
       // This must be enforced at the code level, because the DB schema handles both v1 and v2.
-      getAppResult <- saveApp.app.workspaceId match {
-        case Some(wid) => KubernetesServiceDbQueries.getActiveFullAppByWorkspaceIdAndAppName(wid, saveApp.app.appName)
-        case None      => KubernetesServiceDbQueries.getActiveFullAppByName(cluster.cloudContext, saveApp.app.appName)
+      existingApp <- app.workspaceId match {
+        case Some(wid) => getActiveFullAppByWorkspaceIdAndAppName(wid, app.appName)
+        case None      => getActiveFullAppByName(app.cloudContext, app.appName)
       }
-      _ <- getAppResult.fold[DBIO[Unit]](DBIO.successful(()))(appResult =>
-        DBIO.failed(
-          AppExistsException(appResult.app.appName, saveApp.app.workspaceId.toLeft(cluster.cloudContext), traceId)
-        )
+      _ <- existingApp.fold[DBIO[Unit]](DBIO.successful(()))(existing =>
+        DBIO.failed(AppExistsException(existing.appName, app.workspaceId.toLeft(app.cloudContext), traceId))
       )
 
-      diskOpt = saveApp.app.appResources.disk
+      machineType <- app.machineType.fold[DBIO[MachineTypeName]](
+        DBIO.failed(new IllegalArgumentException(s"App ${app.appName.value} must be saved with a machine type"))
+      )(DBIO.successful)
+      nodepoolId <- galaxyVmPlaceholderQuery.save(
+        app.cloudContext,
+        app.appResources.disk.map(_.zone).getOrElse(defaultZone),
+        machineType,
+        app.auditInfo
+      )
 
-      ksaOpt = saveApp.app.appResources.kubernetesServiceAccountName
+      diskOpt = app.appResources.disk
+
+      ksaOpt = app.appResources.kubernetesServiceAccountName
 
       record = AppRecord(
         AppId(-1),
-        saveApp.app.nodepoolId,
-        saveApp.app.appType,
-        saveApp.app.appName,
-        saveApp.app.appAccessScope,
-        saveApp.app.workspaceId,
-        saveApp.app.status,
-        saveApp.app.chart,
-        saveApp.app.release,
-        saveApp.app.samResourceId,
-        saveApp.app.googleServiceAccount,
+        nodepoolId,
+        app.cloudContext,
+        app.appType,
+        app.appName,
+        app.appAccessScope,
+        app.workspaceId,
+        app.status,
+        app.chart,
+        app.release,
+        app.samResourceId,
+        app.googleServiceAccount,
         ksaOpt,
-        saveApp.app.auditInfo,
+        app.auditInfo,
         namespaceName,
         diskOpt.map(_.id),
-        if (saveApp.app.customEnvironmentVariables.isEmpty) None else Some(saveApp.app.customEnvironmentVariables),
+        if (app.customEnvironmentVariables.isEmpty) None else Some(app.customEnvironmentVariables),
         None,
         None,
-        saveApp.app.sourceWorkspaceId,
-        saveApp.app.numOfReplicas,
-        saveApp.app.autodelete,
-        saveApp.app.autopilot,
-        saveApp.app.bucketNameToMount
+        app.sourceWorkspaceId,
+        app.numOfReplicas,
+        app.autodelete,
+        app.autopilot,
+        app.bucketNameToMount
       )
       appId <- appQuery returning appQuery.map(_.id) += record
-      _ <- getByIdQuery(appId)
-        .map(a => (a.cloudProvider, a.cloudContextDb))
-        .update((Some(cluster.cloudContext.cloudProvider), Some(cluster.cloudContext.asCloudContextDb)))
-      _ <- labelQuery.saveAllForResource(appId.id, LabelResourceType.App, saveApp.app.labels)
-      services <- serviceQuery.saveAllForApp(appId, saveApp.app.appResources.services)
-    } yield saveApp.app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services, ksaOpt))
+      _ <- labelQuery.saveAllForResource(appId.id, LabelResourceType.App, app.labels)
+      services <- serviceQuery.saveAllForApp(appId, app.appResources.services)
+    } yield app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services, ksaOpt))
   }
 
   def updateStatus(id: AppId, status: AppStatus): DBIO[Int] =
@@ -348,15 +341,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
 
   def markPendingDeletion(id: AppId): DBIO[Int] =
     updateStatus(id, AppStatus.Deleting)
-
-  def getNonDeletedAppsByNodepool(
-    nodepoolId: NodepoolLeoId
-  )(implicit ec: ExecutionContext): DBIO[Vector[GetAppsByNodepoolResult]] =
-    supportedAppQuery
-      .filter(_.nodepoolId === nodepoolId)
-      .filter(_.status =!= (AppStatus.Deleted: AppStatus))
-      .result
-      .map(_.map(x => GetAppsByNodepoolResult(x.samResourceId, x.auditInfo.creator)).toVector)
 
   def markAsDeleted(id: AppId, now: Instant): DBIO[Int] =
     getByIdQuery(id)
@@ -424,19 +408,9 @@ object appQuery extends TableQuery(new AppTable(_)) {
       .filter(record => tsdiff(minute, record.dateAccessed, now) >= record.autodeleteThreshold)
       .filter(_.status inSetBind AppStatus.deletableStatuses)
 
-    val query = baseQuery join nodepoolQuery on (_.nodepoolId === _.id) join
-      kubernetesClusterQuery on (_._2.clusterId === _.id)
-
-    query.result map { recs =>
+    baseQuery.result map { recs =>
       recs.map(r =>
-        AppToAutoDelete(r._1._1.id,
-                        r._1._1.appName,
-                        r._1._1.status,
-                        r._1._1.samResourceId,
-                        r._1._1.auditInfo.creator,
-                        r._1._1.chart.name,
-                        r._2.cloudContext
-        )
+        AppToAutoDelete(r.id, r.appName, r.status, r.samResourceId, r.auditInfo.creator, r.chart.name, r.cloudContext)
       )
     }
   }
@@ -444,9 +418,10 @@ object appQuery extends TableQuery(new AppTable(_)) {
   def getAppStatus(id: AppId): DBIO[Option[AppStatus]] =
     getByIdQuery(id).map(_.status).result.headOption
 
-  // Rows of app types that Leo no longer supports cannot be decoded, so reads skip them.
+  // Rows of app types that Leo no longer supports, and rows without a cloud context, cannot be decoded,
+  // so reads skip them.
   private[db] def supportedAppQuery: Query[AppTable, AppRecord, Seq] =
-    appQuery.filter(_.appType inSetBind AppType.values)
+    appQuery.filter(_.appType inSetBind AppType.values).filter(_.cloudContextDb.isDefined)
 
   private[db] def getByIdQuery(id: AppId) =
     supportedAppQuery.filter(_.id === id)
@@ -488,6 +463,186 @@ object appQuery extends TableQuery(new AppTable(_)) {
       case None        => queryWithWorkspaceFilter
     }
   }
+
+  /**
+   * List all apps in the given CloudContext, with optional label filter.
+   * This method should be used by v1 app routes. v2 apps should use `listFullAppsByWorkspaceId`.
+   *
+   * Note: the 'full' here means that the app's labels, services, disk and errors are also loaded.
+   */
+  def listFullApps(cloudContext: Option[CloudContext],
+                   labelFilter: LabelMap = Map(),
+                   includeDeleted: Boolean = false,
+                   creatorOnly: Option[WorkbenchEmail] = None
+  )(implicit ec: ExecutionContext): DBIO[List[App]] =
+    joinFullAppAndUnmarshal(
+      filterByCloudContext(
+        filterByWorkspaceIdAndCreator(query = if (includeDeleted) supportedAppQuery else nonDeletedAppQuery,
+                                      workspaceId = None,
+                                      creatorOnly = creatorOnly
+        ),
+        cloudContext
+      ),
+      labelFilter
+    )
+
+  /** List all apps in the given workspace, with optional label filter. */
+  def listFullAppsByWorkspaceId(workspaceId: Option[WorkspaceId],
+                                labelFilter: LabelMap = Map(),
+                                includeDeleted: Boolean = false,
+                                creatorOnly: Option[WorkbenchEmail] = None
+  )(implicit ec: ExecutionContext): DBIO[List[App]] =
+    joinFullAppAndUnmarshal(
+      filterByWorkspaceIdAndCreator(query = if (includeDeleted) supportedAppQuery else nonDeletedAppQuery,
+                                    workspaceId = workspaceId,
+                                    creatorOnly = creatorOnly
+      ),
+      labelFilter
+    )
+
+  /** List all apps that need monitoring. Called by MonitorAtBoot. */
+  def listMonitoredApps(implicit ec: ExecutionContext): DBIO[List[App]] =
+    joinFullAppAndUnmarshal(supportedAppQuery.filter(_.status inSetBind AppStatus.monitoredStatuses))
+
+  /** List all apps for metrics. Called by LeoMetricsMonitor. */
+  def listAppsForMetrics(implicit ec: ExecutionContext): DBIO[List[App]] =
+    joinFullAppAndUnmarshal(nonDeletedAppQuery)
+
+  /** Gets an active app by name and cloud context. */
+  def getActiveFullAppByName(cloudContext: CloudContext, appName: AppName, labelFilter: LabelMap = Map())(implicit
+    ec: ExecutionContext
+  ): DBIO[Option[App]] =
+    getFullApp(filterByCloudContext(findActiveByNameQuery(appName), Some(cloudContext)), labelFilter)
+
+  /**
+   * Gets an app by name and cloud context.
+   * Unlike getActiveFullAppByName, this does not filter for active apps.
+   */
+  def getFullAppByName(cloudContext: CloudContext, appName: AppName, labelFilter: LabelMap = Map())(implicit
+    ec: ExecutionContext
+  ): DBIO[Option[App]] =
+    getFullApp(filterByCloudContext(findByNameQuery(appName), Some(cloudContext)), labelFilter)
+
+  /**
+   * Gets an active app by name and workspace.
+   * This method should be used by v2 app routes.
+   */
+  def getActiveFullAppByWorkspaceIdAndAppName(workspaceId: WorkspaceId,
+                                              appName: AppName,
+                                              labelFilter: LabelMap = Map()
+  )(implicit ec: ExecutionContext): DBIO[Option[App]] =
+    getFullApp(
+      filterByWorkspaceIdAndCreator(query = findActiveByNameQuery(appName),
+                                    workspaceId = Some(workspaceId),
+                                    creatorOnly = None
+      ),
+      labelFilter
+    )
+
+  /** Gets an app by ID. This method is safe to use for both v1 and v2 routes. */
+  def getFullAppById(cloudContext: CloudContext, appId: AppId, labelFilter: LabelMap = Map())(implicit
+    ec: ExecutionContext
+  ): DBIO[Option[App]] =
+    getFullApp(filterByCloudContext(getByIdQuery(appId), Some(cloudContext)), labelFilter)
+
+  def markPreDeleting(id: AppId)(implicit ec: ExecutionContext): DBIO[Unit] =
+    updateStatus(id, AppStatus.Predeleting).void
+
+  def markPendingAppDeletion(id: AppId, diskId: Option[DiskId], now: Instant)(implicit
+    ec: ExecutionContext
+  ): DBIO[Unit] =
+    for {
+      _ <- markPendingDeletion(id)
+      _ <- diskId.traverse(diskId => persistentDiskQuery.markPendingDeletion(diskId, now))
+    } yield ()
+
+  private def getFullApp(baseQuery: Query[AppTable, AppRecord, Seq], labelFilter: LabelMap)(implicit
+    ec: ExecutionContext
+  ): DBIO[Option[App]] =
+    joinFullAppAndUnmarshal(baseQuery, labelFilter).flatMap { apps =>
+      if (apps.length > 1)
+        DBIO.failed(GetAppAssertion("(GoogleProject, AppName) uniqueness has been violated, apps returned > 1"))
+      else DBIO.successful(apps.headOption)
+    }
+
+  private def joinFullAppAndUnmarshal(baseQuery: Query[AppTable, AppRecord, Seq], labelFilter: LabelMap = Map())(
+    implicit ec: ExecutionContext
+  ): DBIO[List[App]] =
+    joinFullApp(baseQuery, labelFilter).result.map(recs => aggregateJoinedApp(recs).toList)
+
+  private def joinFullApp(baseQuery: Query[AppTable, AppRecord, Seq], labelFilter: LabelMap) = {
+    val query = for {
+      ((((((app, vm), label), service), disk), diskLabel), appError) <- baseQuery joinLeft
+        galaxyVmPlaceholderQuery.vmFieldsQuery on (_.nodepoolId === _._1) joinLeft
+        labelQuery on { case (a, lbl) =>
+          lbl.resourceId.mapTo[AppId] === a._1.id && lbl.resourceType === LabelResourceType.app
+        } joinLeft
+        serviceQuery on (_._1._1.id === _.appId) joinLeft
+        persistentDiskQuery.tableQuery on (_._1._1._1.diskId === _.id) joinLeft
+        labelQuery on { case (a, lbl) =>
+          lbl.resourceId.mapTo[DiskId] === a._1._1._1._1.diskId && lbl.resourceType === LabelResourceType.persistentDisk
+        } joinLeft
+        appErrorQuery on (_._1._1._1._1._1.id === _.appId)
+    } yield (app, vm.map(_._2), vm.flatMap(_._3), label, service, disk, diskLabel, appError)
+
+    // apply label filter
+    query.filter { case (app, _, _, _, _, _, _, _) =>
+      labelQuery
+        .filter(lbl => lbl.resourceId.mapTo[AppId] === app.id && lbl.resourceType === LabelResourceType.app)
+        .filter(lbl =>
+          labelFilter
+            .map { case (k, v) => lbl.key === k && lbl.value === v }
+            .fold[Rep[Boolean]](false)(_ || _)
+        )
+        .length === labelFilter.size
+    }
+  }
+
+  private def aggregateJoinedApp(
+    records: Seq[
+      (AppRecord,
+       Option[MachineTypeName],
+       Option[IP],
+       Option[LabelRecord],
+       Option[ServiceRecord],
+       Option[PersistentDiskRecord],
+       Option[LabelRecord],
+       Option[AppErrorRecord]
+      )
+    ]
+  ): Seq[App] = {
+    val map = records.toList.foldMap {
+      case (appRecord, machineType, hostIp, labelRecordOpt, serviceRecord, diskRecordOpt, diskLabelOpt, appErrorOpt) =>
+        val labelMap = labelRecordOpt.map(labelRecord => labelRecord.key -> Chain(labelRecord.value)).toMap
+        val diskLabelMap = diskLabelOpt.map(labelRecord => labelRecord.key -> Chain(labelRecord.value)).toMap
+        val diskMap = diskRecordOpt.fold[Map[PersistentDiskRecord, Map[String, Chain[String]]]](Map())(disk =>
+          Map(disk -> diskLabelMap)
+        )
+        Map(
+          (appRecord, machineType, hostIp) -> (Chain.fromSeq(serviceRecord.toList), labelMap, diskMap, Chain
+            .fromSeq(appErrorOpt.toList))
+        )
+    }
+
+    map.map { case ((appRec, machineType, hostIp), (services, labelMap, diskMap, errors)) =>
+      unmarshalApp(
+        appRec,
+        services.map(serviceQuery.unmarshalService).toList.toSet.toList,
+        labelMap.view.mapValues(_.toList.toSet.head).toMap,
+        // the database ensures we always have a single namespace here
+        appRec.namespaceName,
+        diskMap.map { case (disk, labels) =>
+          persistentDiskQuery.unmarshalPersistentDisk(disk, labels.view.mapValues(_.toList.toSet.head).toMap)
+        }.headOption,
+        errors.map(rec => appErrorQuery.unmarshallAppErrorRecord(rec)).toList.toSet.toList,
+        machineType,
+        hostIp
+      )
+    }.toSeq
+  }
+
+  // Zone of the placeholder rows for apps saved without a disk
+  private val defaultZone = ZoneName("us-central1-a")
 }
 
 case class SaveApp(app: App)
@@ -503,4 +658,4 @@ case class AppExistsException(appName: AppName,
 
 final case class WorkspaceName(asString: String) extends AnyVal
 final case class LastUsedApp(chart: Chart, release: Release, namespaceName: NamespaceName, workspace: WorkspaceName)
-final case class GetAppsByNodepoolResult(samResourceId: SamResourceId.AppSamResourceId, creator: WorkbenchEmail)
+final case class GetAppAssertion(msg: String) extends LeoException(msg, StatusCodes.InternalServerError, traceId = None)

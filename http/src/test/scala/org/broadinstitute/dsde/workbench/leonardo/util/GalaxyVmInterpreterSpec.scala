@@ -4,11 +4,12 @@ package util
 import cats.effect.IO
 import org.broadinstitute.dsde.workbench.google.mock.MockGoogleIamDAO
 import org.broadinstitute.dsde.workbench.google2.mock.{FakeGoogleComputeService, FakeGoogleResourceService}
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{makeApp, makeKubeCluster, makeNodepool}
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{makeApp, makeCloudContext}
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao.MockAppDAO
-import org.broadinstitute.dsde.workbench.leonardo.db.{kubernetesClusterQuery, KubernetesServiceDbQueries, TestComponent}
+import org.broadinstitute.dsde.workbench.leonardo.db.{appQuery, TestComponent}
+import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.api._
 import org.broadinstitute.dsde.workbench.leonardo.http.dbioToIO
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.{BCStyle, IETFUtils}
@@ -106,18 +107,21 @@ class GalaxyVmInterpreterSpec extends AnyFlatSpecLike with TestComponent with Le
     parseCert(cert1).getPublicKey should not be parseCert(cert2).getPublicKey
   }
 
-  "deleteGalaxyVm" should "mark the app's placeholder cluster as deleted" in isolatedDbTest {
+  "deleteGalaxyVm" should "mark the app's placeholder rows as deleted" in isolatedDbTest {
     val res = for {
-      savedCluster <- IO(makeKubeCluster(1).save())
-      savedNodepool <- IO(makeNodepool(1, savedCluster.id).save())
-      savedApp <- IO(makeApp(1, savedNodepool.id, appType = AppType.Galaxy).save())
-      dbAppOpt <- KubernetesServiceDbQueries.getFullAppById(savedCluster.cloudContext, savedApp.id).transaction
+      savedApp <- IO(makeApp(1, makeCloudContext(1), appType = AppType.Galaxy).save())
+      dbAppOpt <- appQuery.getFullAppById(savedApp.cloudContext, savedApp.id).transaction
       dbApp <- IO.fromOption(dbAppOpt)(new RuntimeException("app not found"))
 
       _ <- galaxyVmInterp.deleteGalaxyVm(dbApp)
 
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster.id).transaction
-    } yield clusterOpt.map(_.status) shouldBe Some(KubernetesClusterStatus.Deleted)
+      statuses <- sql"""
+        SELECT np.status, kc.status FROM APP a
+        JOIN NODEPOOL np ON a.nodepoolId = np.id
+        JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
+        WHERE a.id = ${savedApp.id.id}
+      """.as[(String, String)].transaction
+    } yield statuses shouldBe Vector(("DELETED", "DELETED"))
 
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }

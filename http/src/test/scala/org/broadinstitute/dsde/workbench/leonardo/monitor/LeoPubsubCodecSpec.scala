@@ -99,9 +99,6 @@ class LeoPubsubCodecSpec extends AnyFlatSpec with Matchers {
     val traceId = TraceId(UUID.randomUUID().toString)
     val originalMessage = CreateAppMessage(
       GoogleProject("project1"),
-      Some(
-        ClusterNodepoolAction.CreateClusterAndNodepool(KubernetesClusterLeoId(1), NodepoolLeoId(1), NodepoolLeoId(2))
-      ),
       AppId(1),
       AppName("app1"),
       Some(DiskId(1)),

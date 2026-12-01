@@ -1,7 +1,6 @@
 package org.broadinstitute.dsde.workbench.leonardo
 package monitor
 
-import ca.mrvisser.sealerate
 import cats.syntax.all._
 import com.google.cloud.compute.v1.Disk
 import enumeratum.{Enum, EnumEntry}
@@ -15,11 +14,6 @@ import org.broadinstitute.dsde.workbench.leonardo.config.GalaxyDiskConfig
 import org.broadinstitute.dsde.workbench.leonardo.http.{
   dataprocInCreateRuntimeMsgToDataprocRuntime,
   RuntimeConfigRequest
-}
-import org.broadinstitute.dsde.workbench.leonardo.monitor.ClusterNodepoolAction.{
-  CreateCluster,
-  CreateClusterAndNodepool,
-  CreateNodepool
 }
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubMessage._
 import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProject}
@@ -236,7 +230,6 @@ object LeoPubsubMessage {
 
   final case class CreateAppMessage(
     project: GoogleProject,
-    clusterNodepoolAction: Option[ClusterNodepoolAction],
     appId: AppId,
     appName: AppName,
     createDisk: Option[DiskId],
@@ -296,43 +289,6 @@ object LeoPubsubMessage {
   final case class UpdateDiskMessage(diskId: DiskId, newSize: DiskSize, traceId: Option[TraceId])
       extends LeoPubsubMessage {
     val messageType: LeoPubsubMessageType = LeoPubsubMessageType.UpdateDisk
-  }
-}
-
-sealed trait ClusterNodepoolActionType extends Product with Serializable {
-  def asString: String
-}
-object ClusterNodepoolActionType {
-  final case object CreateClusterAndNodepool extends ClusterNodepoolActionType {
-    val asString: String = "createClusterAndNodepool"
-  }
-  final case object CreateNodepool extends ClusterNodepoolActionType {
-    val asString: String = "createNodepool"
-  }
-  final case object CreateCluster extends ClusterNodepoolActionType {
-    val asString: String = "createCluster"
-  }
-
-  def values: Set[ClusterNodepoolActionType] = sealerate.values[ClusterNodepoolActionType]
-  def stringToObject: Map[String, ClusterNodepoolActionType] = values.map(v => v.asString -> v).toMap
-}
-
-sealed trait ClusterNodepoolAction extends Product with Serializable {
-  def actionType: ClusterNodepoolActionType
-}
-object ClusterNodepoolAction {
-  final case class CreateClusterAndNodepool(clusterId: KubernetesClusterLeoId,
-                                            defaultNodepoolId: NodepoolLeoId,
-                                            nodepoolId: NodepoolLeoId
-  ) extends ClusterNodepoolAction {
-    val actionType: ClusterNodepoolActionType = ClusterNodepoolActionType.CreateClusterAndNodepool
-
-  }
-  final case class CreateNodepool(nodepoolId: NodepoolLeoId) extends ClusterNodepoolAction {
-    val actionType: ClusterNodepoolActionType = ClusterNodepoolActionType.CreateNodepool
-  }
-  final case class CreateCluster(clusterId: KubernetesClusterLeoId) extends ClusterNodepoolAction {
-    val actionType: ClusterNodepoolActionType = ClusterNodepoolActionType.CreateCluster
   }
 }
 
@@ -416,35 +372,9 @@ object LeoPubsubCodec {
 
   implicit val appIdDecoder: Decoder[AppId] = Decoder.decodeLong.map(AppId)
 
-  implicit val clusterNodepoolActionTypeDecoder: Decoder[ClusterNodepoolActionType] =
-    Decoder.decodeString.emap(x =>
-      ClusterNodepoolActionType.stringToObject.get(x).toRight(s"Invalid cluster nodepool action type: $x")
-    )
-
-  implicit val createClusterAndNodepoolDecoder: Decoder[CreateClusterAndNodepool] =
-    Decoder.forProduct3("clusterId", "defaultNodepoolId", "nodepoolId")(CreateClusterAndNodepool.apply)
-
-  implicit val createNodepoolDecoder: Decoder[CreateNodepool] =
-    Decoder.forProduct1("nodepoolId")(CreateNodepool.apply)
-
-  implicit val createClusterDecoder: Decoder[CreateCluster] =
-    Decoder.forProduct1("clusterId")(CreateCluster.apply)
-
-  implicit val clusterNodepoolActionDecoder: Decoder[ClusterNodepoolAction] = Decoder.instance { message =>
-    for {
-      actionType <- message.downField("actionType").as[ClusterNodepoolActionType]
-      value <- actionType match {
-        case ClusterNodepoolActionType.CreateClusterAndNodepool => message.as[CreateClusterAndNodepool]
-        case ClusterNodepoolActionType.CreateNodepool           => message.as[CreateNodepool]
-        case ClusterNodepoolActionType.CreateCluster            => message.as[CreateCluster]
-      }
-    } yield value
-  }
-
   implicit val createAppMessageDecoder: Decoder[CreateAppMessage] =
-    Decoder.forProduct12(
+    Decoder.forProduct11(
       "project",
-      "clusterNodepoolAction",
       "appId",
       "appName",
       "createDisk",
@@ -725,34 +655,10 @@ object LeoPubsubCodec {
 
   implicit val appIdEncoder: Encoder[AppId] = Encoder.encodeLong.contramap(_.id)
 
-  implicit val clusterNodepoolActionTypeEncoder: Encoder[ClusterNodepoolActionType] =
-    Encoder.encodeString.contramap(_.asString)
-
-  implicit val createClusterAndNodepoolEncoder: Encoder[CreateClusterAndNodepool] =
-    Encoder.forProduct4("actionType", "clusterId", "defaultNodepoolId", "nodepoolId")(x =>
-      (x.actionType, x.clusterId, x.defaultNodepoolId, x.nodepoolId)
-    )
-
-  implicit val createNodepoolEncoder: Encoder[CreateNodepool] =
-    Encoder.forProduct2("actionType", "nodepoolId")(x => (x.actionType, x.nodepoolId))
-
-  implicit val createClusterEncoder: Encoder[CreateCluster] =
-    Encoder.forProduct2("actionType", "clusterId")(x => (x.actionType, x.clusterId))
-
-  implicit val clusterNodepoolActionEncoder: Encoder[ClusterNodepoolAction] =
-    Encoder.instance { message =>
-      message match {
-        case m: CreateClusterAndNodepool => m.asJson
-        case m: CreateNodepool           => m.asJson
-        case m: CreateCluster            => m.asJson
-      }
-    }
-
   implicit val createAppMessageEncoder: Encoder[CreateAppMessage] =
-    Encoder.forProduct13(
+    Encoder.forProduct12(
       "messageType",
       "project",
-      "clusterNodepoolAction",
       "appId",
       "appName",
       "createDisk",
@@ -766,7 +672,6 @@ object LeoPubsubCodec {
     )(x =>
       (x.messageType,
        x.project,
-       x.clusterNodepoolAction,
        x.appId,
        x.appName,
        x.createDisk,
@@ -806,9 +711,7 @@ object PubsubHandleMessageError {
   final case class PubsubKubernetesError(dbError: AppError,
                                          appId: Option[AppId],
                                          isRetryable: Boolean,
-                                         nodepoolId: Option[NodepoolLeoId],
-                                         diskId: Option[DiskId],
-                                         clusterId: Option[KubernetesClusterLeoId]
+                                         diskId: Option[DiskId]
   ) extends PubsubHandleMessageError {
     // You cannot update this log wording without updating the corresponding prod and staging alerts here
     //     https://console.cloud.google.com/monitoring/alerting/policies/8184448493858086363?project=broad-dsde-prod

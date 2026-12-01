@@ -5,10 +5,10 @@ import cats.syntax.all._
 import org.broadinstitute.dsde.workbench.leonardo.config.ProxyConfig
 import org.broadinstitute.dsde.workbench.leonardo.dao.HostStatus
 import org.broadinstitute.dsde.workbench.leonardo.dao.HostStatus.{HostNotFound, HostNotReady, HostReady}
-import org.broadinstitute.dsde.workbench.leonardo.db.{DbReference, KubernetesServiceDbQueries}
-import org.broadinstitute.dsde.workbench.leonardo.http.{kubernetesProxyHost, GetAppResult}
+import org.broadinstitute.dsde.workbench.leonardo.db.{appQuery, DbReference}
+import org.broadinstitute.dsde.workbench.leonardo.http.appProxyHost
 import org.broadinstitute.dsde.workbench.leonardo.AppType.Galaxy
-import org.broadinstitute.dsde.workbench.leonardo.{AppName, CloudContext, CloudProvider}
+import org.broadinstitute.dsde.workbench.leonardo.{App, AppName, CloudContext, CloudProvider}
 import org.broadinstitute.dsde.workbench.model.IP
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.typelevel.log4cats.Logger
@@ -35,24 +35,24 @@ final class KubernetesDnsCache[F[_]: Logger: OpenTelemetryMetrics](
 
   private def getHostStatusHelper(key: KubernetesDnsCacheKey): F[HostStatus] =
     for {
-      appResultOpt <- dbRef.inTransaction {
-        KubernetesServiceDbQueries.getActiveFullAppByName(key.cloudContext, key.appName)
+      appOpt <- dbRef.inTransaction {
+        appQuery.getActiveFullAppByName(key.cloudContext, key.appName)
       }
-      hostStatus <- appResultOpt match {
-        case None            => F.pure[HostStatus](HostNotFound)
-        case Some(appResult) => hostStatusByAppResult(appResult)
+      hostStatus <- appOpt match {
+        case None      => F.pure[HostStatus](HostNotFound)
+        case Some(app) => hostStatusByApp(app)
       }
     } yield hostStatus
 
-  private def hostStatusByAppResult(appResult: GetAppResult): F[HostStatus] =
-    appResult.cluster.asyncFields.map(_.loadBalancerIp) match {
+  private def hostStatusByApp(app: App): F[HostStatus] =
+    app.hostIp match {
       case None => F.pure[HostStatus](HostNotReady)
       case Some(ip) =>
-        val h = kubernetesProxyHost(appResult.cluster, proxyConfig.proxyDomain)
+        val h = appProxyHost(app.cloudContext, app.appName, proxyConfig.proxyDomain)
         // Galaxy VM apps serve HTTP on port 80. The proxy should connect via plain HTTP,
-        // and we map the fake hostname to the VM's external IP (stored in loadBalancerIp).
+        // and we map the fake hostname to the VM's external IP.
         // External IP is used because Leo's pod is in a different VPC from the user's workspace project.
-        val isGalaxyVm = appResult.app.appType == Galaxy
+        val isGalaxyVm = app.appType == Galaxy
         hostToIpMapping
           .getAndUpdate(_ + (h.address -> ip))
           .as[HostStatus](

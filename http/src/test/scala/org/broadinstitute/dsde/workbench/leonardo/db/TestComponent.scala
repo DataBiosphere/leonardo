@@ -9,12 +9,8 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   CloudContext,
   CommonTestData,
   DataprocInstance,
-  DefaultNodepool,
   GcsPathUtils,
-  KubernetesCluster,
-  KubernetesClusterLeoId,
   LeonardoTestSuite,
-  Nodepool,
   PersistentDisk,
   Runtime,
   RuntimeConfig,
@@ -184,59 +180,6 @@ trait TestComponent extends LeonardoTestSuite with ScalaFutures with GcsPathUtil
 
   implicit class DiskExtensions(disk: PersistentDisk) {
     def save(): IO[PersistentDisk] = testDbRef.inTransaction(persistentDiskQuery.save(disk))
-  }
-
-  implicit class KubernetesClusterExtensions(c: KubernetesCluster) {
-    def save(): KubernetesCluster =
-      dbFutureValue {
-        kubernetesClusterQuery.save(
-          SaveKubernetesCluster(
-            c.cloudContext,
-            c.clusterName,
-            c.location,
-            c.region,
-            c.status,
-            c.ingressChart,
-            c.auditInfo,
-            DefaultNodepool.fromNodepool(
-              c.nodepools.headOption
-                .getOrElse(throw new Exception("test clusters to be saved must have at least 1 nodepool"))
-            ),
-            false
-          )
-        )
-      }
-
-    def saveWithOutDefaultNodepool(): KubernetesCluster =
-      dbFutureValue {
-        kubernetesClusterQuery.save(
-          KubernetesClusterRecord(
-            KubernetesClusterLeoId(0),
-            c.cloudContext,
-            c.clusterName,
-            c.location,
-            c.region,
-            c.status,
-            c.auditInfo.creator,
-            c.auditInfo.createdDate,
-            c.auditInfo.destroyedDate.getOrElse(dummyDate),
-            c.auditInfo.dateAccessed,
-            c.ingressChart,
-            None,
-            None,
-            None,
-            None,
-            None
-          )
-        )
-      }
-  }
-
-  implicit class NodepoolExtension(n: Nodepool) {
-    def save(): Nodepool =
-      dbFutureValue {
-        nodepoolQuery.saveForCluster(n)
-      }
   }
 
   implicit class AppExtension(a: App) {
