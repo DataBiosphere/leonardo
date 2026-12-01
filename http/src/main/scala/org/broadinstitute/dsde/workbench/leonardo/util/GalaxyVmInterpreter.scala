@@ -564,7 +564,7 @@ class GalaxyVmInterpreter[F[_]](
 
     } yield ()
 
-  /** Deletes the Galaxy VM and marks the app's placeholder rows as deleted. Disks are kept. */
+  /** Deletes the Galaxy VM. Disks are kept. */
   private[util] def deleteGalaxyVm(app: App)(implicit ev: Ask[F, AppContext]): F[Unit] =
     for {
       ctx <- ev.ask
@@ -582,7 +582,6 @@ class GalaxyVmInterpreter[F[_]](
             s"Failed to delete Galaxy VM ${instanceName.value}: ${e.getMessage}. Continuing with app deletion."
           )
         }
-      _ <- galaxyVmPlaceholderQuery.markDeleted(app.id, ctx.now).transaction
     } yield ()
 
   /** Generates a fresh RSA key pair and an X.509 cert signed by Leo's root CA.

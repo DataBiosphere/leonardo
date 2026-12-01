@@ -385,9 +385,8 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       _ <-
         if (dbApp.status != AppStatus.Deleted) {
           for {
-            // Mark the app and its placeholder rows as deleted in Leo's DB
+            // Mark the app as deleted in Leo's DB
             _ <- dbReference.inTransaction(appQuery.markAsDeleted(dbApp.id, ctx.now))
-            _ <- dbReference.inTransaction(galaxyVmPlaceholderQuery.markDeleted(dbApp.id, ctx.now))
             // Stop the usage of the SAS app
             _ <- appUsageQuery.recordStop(dbApp.id, ctx.now).recoverWith { case e: FailToRecordStoptime =>
               log.error(ctx.loggingCtx)(e.getMessage)
