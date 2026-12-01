@@ -122,11 +122,8 @@ object LeonardoApiClient {
     AppType.Galaxy,
     None,
     None,
-    None,
     Map.empty,
     Map.empty,
-    None,
-    List.empty,
     None,
     None,
     None,
@@ -622,56 +619,6 @@ object LeonardoApiClient {
       )(onError(s"Failed to list apps in project ${googleProject.value}"))
     } yield r
   }
-
-  def stopApp(googleProject: GoogleProject, appName: AppName)(implicit
-    client: Client[IO],
-    authorization: IO[Authorization]
-  ): IO[Unit] =
-    for {
-      traceIdHeader <- genTraceIdHeader()
-      authHeader <- authorization
-      r <- client
-        .run(
-          Request[IO](
-            method = Method.POST,
-            headers = Headers(authHeader, traceIdHeader),
-            uri = rootUri
-              .withPath(Uri.Path.unsafeFromString(s"/api/google/v1/apps/${googleProject.value}/${appName.value}/stop"))
-          )
-        )
-        .use { resp =>
-          if (!resp.status.isSuccess) {
-            onError(s"Failed to stop app ${googleProject.value}/${appName.value}")(resp)
-              .flatMap(IO.raiseError)
-          } else
-            IO.unit
-        }
-    } yield r
-
-  def startApp(googleProject: GoogleProject, appName: AppName)(implicit
-    client: Client[IO],
-    authorization: IO[Authorization]
-  ): IO[Unit] =
-    for {
-      traceIdHeader <- genTraceIdHeader()
-      authHeader <- authorization
-      r <- client
-        .run(
-          Request[IO](
-            method = Method.POST,
-            headers = Headers(authHeader, traceIdHeader),
-            uri = rootUri
-              .withPath(Uri.Path.unsafeFromString(s"/api/google/v1/apps/${googleProject.value}/${appName.value}/start"))
-          )
-        )
-        .use { resp =>
-          if (!resp.status.isSuccess) {
-            onError(s"Failed to start app ${googleProject.value}/${appName.value}")(resp)
-              .flatMap(IO.raiseError)
-          } else
-            IO.unit
-        }
-    } yield r
 
   def testSparkWebUi(
     googleProject: GoogleProject,

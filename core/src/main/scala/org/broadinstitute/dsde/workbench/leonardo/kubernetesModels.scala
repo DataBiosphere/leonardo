@@ -19,7 +19,6 @@ import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.model.google.GcsBucketName
 import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
 import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
-import org.http4s.Uri
 
 import java.net.URL
 import java.time.Instant
@@ -311,67 +310,19 @@ object ErrorSource {
   def stringToObject: Map[String, ErrorSource] = values.map(v => v.toString -> v).toMap
 }
 
-sealed abstract class AllowedChartName extends Product with Serializable {
-  def asString: String
-}
-object AllowedChartName {
-  final case object RStudio extends AllowedChartName {
-    def asString: String = "rstudio"
-  }
-  final case object Sas extends AllowedChartName {
-    def asString: String = "sas"
-  }
-
-  // We used to have different chart names for RStudio and SAS. This is to handle the old names for backwards-compatibility
-  private val deprecatedName: Map[String, AllowedChartName] = Map(
-    "aou-rstudio-chart" -> RStudio,
-    "aou-sas-chart" -> Sas
-  )
-
-  def stringToObject: Map[String, AllowedChartName] =
-    sealerate.values[AllowedChartName].map(v => v.asString -> v).toMap ++ deprecatedName
-
-  // Chartname from DB has the following format: /leonardo/cromwell-0.2.291
-  def fromChartName(chartName: ChartName): Option[AllowedChartName] = {
-    val splittedString = chartName.asString.split("/")
-    if (splittedString.size == 3) {
-      stringToObject.get(splittedString(2))
-    } else None
-  }
-}
-
 sealed abstract class AppType
 object AppType {
   case object Galaxy extends AppType {
     override def toString: String = "GALAXY"
   }
-  case object Cromwell extends AppType {
-    override def toString: String = "CROMWELL"
-  }
-
-  // See more context in https://docs.google.com/document/d/1RaQRMqAx7ymoygP6f7QVdBbZC-iD9oY_XLNMe_oz_cs/edit
-  case object Allowed extends AppType {
-    override def toString: String = "ALLOWED"
-  }
-
-  case object Custom extends AppType {
-    override def toString: String = "CUSTOM"
-  }
 
   def values: Set[AppType] = sealerate.values[AppType]
   def stringToObject: Map[String, AppType] = values.map(v => v.toString -> v).toMap
 
-  /**
-   * Disk formatting for an App. Currently, only Galaxy, RStudio and Custom app types
-   * support disk management. So we default all other app types to Cromwell,
-   * but the field is unused.
-   */
+  /** Disk formatting for an App. */
   def appTypeToFormattedByType(appType: AppType): FormattedBy =
     appType match {
-      case Galaxy   => FormattedBy.Galaxy
-      case Custom   => FormattedBy.Custom
-      case Allowed  => FormattedBy.Allowed
-      case Cromwell => FormattedBy.Cromwell
+      case Galaxy => FormattedBy.Galaxy
     }
 }
 
@@ -421,8 +372,6 @@ final case class App(id: AppId,
                      appResources: AppResources,
                      errors: List[AppError],
                      customEnvironmentVariables: Map[String, String],
-                     descriptorPath: Option[Uri],
-                     extraArgs: List[String],
                      sourceWorkspaceId: Option[WorkspaceId],
                      numOfReplicas: Option[Int],
                      autodelete: Autodelete,
@@ -546,7 +495,6 @@ final case class DbPassword(value: String) extends AnyVal
 final case class ReleaseNameSuffix(value: String) extends AnyVal
 final case class NamespaceNameSuffix(value: String) extends AnyVal
 
-final case class CromwellBackendName(value: String) extends AnyVal
 final case class GalaxyOrchUrl(value: String) extends AnyVal
 final case class GalaxyDrsUrl(value: String) extends AnyVal
 final case class AppMachineType(memorySizeInGb: Int, numOfCpus: Int)

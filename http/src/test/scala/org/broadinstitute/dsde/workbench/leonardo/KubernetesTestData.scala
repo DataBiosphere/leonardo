@@ -9,16 +9,9 @@ import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{
 import org.broadinstitute.dsde.workbench.google2.{Location, MachineTypeName, RegionName}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
-import org.broadinstitute.dsde.workbench.leonardo.dao.CustomAppService
 import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.dummyDate
 import org.broadinstitute.dsde.workbench.model.IP
-import org.broadinstitute.dsde.workbench.leonardo.http.{
-  CreateAppRequest,
-  GetAppResponse,
-  GetAppResult,
-  ListAppResponse,
-  PersistentDiskRequest
-}
+import org.broadinstitute.dsde.workbench.leonardo.http.{CreateAppRequest, GetAppResponse, GetAppResult, ListAppResponse}
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
 
@@ -69,11 +62,8 @@ object KubernetesTestData {
     AppType.Galaxy,
     None,
     None,
-    None,
     Map.empty,
     Map.empty,
-    None,
-    List.empty,
     None,
     None,
     None,
@@ -106,27 +96,6 @@ object KubernetesTestData {
                    List.empty
       )
       .toVector
-
-  def cromwellAppCreateRequest(diskConfig: Option[PersistentDiskRequest],
-                               customEnvVars: Map[String, String] = customEnvironmentVariables
-  ) =
-    CreateAppRequest(
-      kubernetesRuntimeConfig = None,
-      appType = AppType.Cromwell,
-      None,
-      None,
-      diskConfig = diskConfig,
-      labels = Map.empty,
-      customEnvironmentVariables = customEnvVars,
-      descriptorPath = None,
-      extraArgs = List.empty,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None
-    )
 
   def makeNodepool(index: Int,
                    clusterId: KubernetesClusterLeoId,
@@ -215,8 +184,6 @@ object KubernetesTestData {
       List.empty,
       customEnvironmentVariables,
       None,
-      List.empty,
-      None,
       Some(1),
       Autodelete(autodeleteEnabled, autodeleteThreshold),
       None,
@@ -231,20 +198,4 @@ object KubernetesTestData {
       ServiceConfig(name, serviceKind)
     )
   }
-
-  def makeCustomAppService(): CustomAppService =
-    CustomAppService(
-      ContainerImage.fromImageUrl("us.gcr.io/anvil-gcr-public/anvil-rstudio-bioconductor:0.0.10").get,
-      8001,
-      "/",
-      List("/bin/sh", "-c"),
-      List("sed -i 's/^www-address.*$//' $RSTUDIO_HOME/rserver.conf && /init"),
-      "/data",
-      "ReadWriteOnce",
-      Map(
-        "WORKSPACE_NAME" -> "my-ws",
-        "WORKSPACE_NAMESPACE" -> "my-proj",
-        "USER" -> "rstudio"
-      )
-    )
 }

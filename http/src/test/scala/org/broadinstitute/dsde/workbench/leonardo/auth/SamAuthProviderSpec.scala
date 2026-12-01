@@ -30,16 +30,11 @@ import scala.jdk.CollectionConverters._
 
 class SamAuthProviderSpec extends AnyFlatSpec with LeonardoTestSuite with BeforeAndAfter with MockitoSugar {
   val samAuthProviderConfigWithoutCache: SamAuthProviderConfig =
-    SamAuthProviderConfig(false,
-                          customAppCreationAllowedGroup = GroupName("custom_app_users"),
-                          sasAppCreationAllowedGroup = GroupName("sas_app_users")
-    )
+    SamAuthProviderConfig(false)
   val samAuthProviderConfigWithCache: SamAuthProviderConfig = SamAuthProviderConfig(
     true,
     10,
-    1.minutes,
-    customAppCreationAllowedGroup = GroupName("custom_app_users"),
-    sasAppCreationAllowedGroup = GroupName("sas_app_users")
+    1.minutes
   )
 
   val disabledUserInfo =

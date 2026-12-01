@@ -110,8 +110,6 @@ trait TestLeoRoutes {
     allowListAuthProvider,
     QueueFactory.makePublisherQueue(),
     Some(FakeGoogleComputeService),
-    Some(FakeGoogleResourceService),
-    Config.gkeCustomAppConfig,
     MockSamService
   )
 

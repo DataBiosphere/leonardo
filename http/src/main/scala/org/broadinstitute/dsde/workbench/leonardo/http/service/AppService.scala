@@ -61,7 +61,4 @@ trait AppService[F[_]] {
   ): F[Unit]
 }
 
-final case class AppServiceConfig(enableCustomAppCheck: Boolean,
-                                  enableSasApp: Boolean,
-                                  leoKubernetesConfig: LeoKubernetesConfig
-)
+final case class AppServiceConfig(leoKubernetesConfig: LeoKubernetesConfig)

@@ -3,7 +3,6 @@ package org.broadinstitute.dsde.workbench.leonardo.http
 import org.broadinstitute.dsde.workbench.google2.DiskName
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
 import org.broadinstitute.dsde.workbench.leonardo.{
-  AllowedChartName,
   App,
   AppAccessScope,
   AppError,
@@ -23,19 +22,15 @@ import org.broadinstitute.dsde.workbench.leonardo.{
 import org.broadinstitute.dsde.workbench.google2.RegionName
 import org.broadinstitute.dsde.workbench.model.google.GcsBucketName
 import org.broadinstitute.dsp.ChartName
-import org.http4s.Uri
 
 import java.net.URL
 
 final case class CreateAppRequest(kubernetesRuntimeConfig: Option[KubernetesRuntimeConfig],
                                   appType: AppType,
-                                  allowedChartName: Option[AllowedChartName],
                                   accessScope: Option[AppAccessScope],
                                   diskConfig: Option[PersistentDiskRequest],
                                   labels: LabelMap = Map.empty,
                                   customEnvironmentVariables: Map[String, String],
-                                  descriptorPath: Option[Uri],
-                                  extraArgs: List[String],
                                   workspaceId: Option[WorkspaceId],
                                   sourceWorkspaceId: Option[WorkspaceId],
                                   autodeleteEnabled: Option[Boolean],

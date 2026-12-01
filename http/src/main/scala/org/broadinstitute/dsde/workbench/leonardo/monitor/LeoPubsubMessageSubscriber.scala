@@ -1005,7 +1005,6 @@ class LeoPubsubMessageSubscriber[F[_]](
           }
       } yield ()
 
-      appChart <- appQuery.getAppChart(msg.appId).transaction
       labels <- labelQuery.getAllForResource(msg.appId.id, LabelResourceType.app).transaction
       isAoU = labels.get(AOU_UI_LABEL).contains("true")
       _ <- asyncTasks.offer(
@@ -1014,7 +1013,7 @@ class LeoPubsubMessageSubscriber[F[_]](
           task,
           Some(handleKubernetesError),
           ctx.now,
-          TaskMetricsTags("createApp", Some(resolveAppType(msg.appType, appChart)), Some(isAoU), CloudProvider.Gcp)
+          TaskMetricsTags("createApp", Some(resolveAppType(msg.appType)), Some(isAoU), CloudProvider.Gcp)
         )
       )
     } yield ()
@@ -1192,7 +1191,7 @@ class LeoPubsubMessageSubscriber[F[_]](
       _ <-
         if (sync) task
         else {
-          val toolType = resolveAppType(dbApp.app.appType, Some(dbApp.app.chart))
+          val toolType = resolveAppType(dbApp.app.appType)
           asyncTasks.offer(
             Task(
               ctx.traceId,
@@ -1219,20 +1218,7 @@ class LeoPubsubMessageSubscriber[F[_]](
     x.originalDetachTimestampOpt.isEmpty ||
       x.disk.flatMap(d => Option(d.getLastDetachTimestamp)) != x.originalDetachTimestampOpt
 
-  private def resolveAppType(appType: AppType, chart: Option[Chart]): String = appType match {
-    case AppType.Allowed =>
-      chart match {
-        case Some(value) =>
-          AllowedChartName.fromChartName(value.name) match {
-            case Some(AllowedChartName.Sas)     => "sas"
-            case Some(AllowedChartName.RStudio) => "rstudio"
-            case _                              => "unknown"
-          }
-        case None => "unknown"
-      }
-
-    case x => x.toString.toLowerCase()
-  }
+  private def resolveAppType(appType: AppType): String = appType.toString.toLowerCase()
 
   // clean-up resources in the event of an app creation error
   private def cleanUpAfterCreateAppError(appId: AppId,

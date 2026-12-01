@@ -98,9 +98,6 @@ class GalaxyVmInterpreter[F[_]](
           )
         else
           for {
-            _ <- F.raiseUnless(app.appType == AppType.Galaxy)(
-              AppCreationException(s"App type ${app.appType} is not supported", Some(ctx.traceId))
-            )
             diskOpt <- appQuery.getDiskId(app.id).transaction
             diskId <- F.fromOption(diskOpt, DiskNotFoundForAppException(app.id, ctx.traceId))
 
@@ -132,9 +129,6 @@ class GalaxyVmInterpreter[F[_]](
       dbApp <- F.fromOption(
         dbAppOpt,
         AppNotFoundException(cloudContext, params.appName, ctx.traceId, "No active app found in DB")
-      )
-      _ <- F.raiseUnless(dbApp.app.appType == AppType.Galaxy)(
-        AppDeletionException(s"App type ${dbApp.app.appType} is not supported")
       )
       _ <- logger.info(ctx.loggingCtx)(s"Beginning app deletion for app ${dbApp.app.appName.value}")
       _ <- deleteGalaxyVm(dbApp)

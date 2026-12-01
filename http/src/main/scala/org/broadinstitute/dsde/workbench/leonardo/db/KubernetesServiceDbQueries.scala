@@ -43,7 +43,7 @@ object KubernetesServiceDbQueries {
       kubernetesClusterQuery,
       nodepoolQuery,
       filterByCloudContext(
-        filterByWorkspaceIdAndCreator(query = if (includeDeleted) appQuery else nonDeletedAppQuery,
+        filterByWorkspaceIdAndCreator(query = if (includeDeleted) appQuery.supportedAppQuery else nonDeletedAppQuery,
                                       workspaceId = None,
                                       creatorOnly = creatorOnly
         ),
@@ -65,7 +65,7 @@ object KubernetesServiceDbQueries {
     joinFullAppAndUnmarshal(
       kubernetesClusterQuery,
       nodepoolQuery,
-      filterByWorkspaceIdAndCreator(query = if (includeDeleted) appQuery else nonDeletedAppQuery,
+      filterByWorkspaceIdAndCreator(query = if (includeDeleted) appQuery.supportedAppQuery else nonDeletedAppQuery,
                                     workspaceId = workspaceId,
                                     creatorOnly = creatorOnly
       ),
@@ -80,7 +80,7 @@ object KubernetesServiceDbQueries {
     joinFullAppAndUnmarshal(
       kubernetesClusterQuery,
       nodepoolQuery,
-      appQuery.filter(_.status inSetBind AppStatus.monitoredStatuses)
+      appQuery.supportedAppQuery.filter(_.status inSetBind AppStatus.monitoredStatuses)
     )
 
   /**

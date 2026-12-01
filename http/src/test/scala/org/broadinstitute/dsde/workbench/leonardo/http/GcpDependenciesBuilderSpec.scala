@@ -136,7 +136,6 @@ class GcpDependenciesBuilderSpec
       mock[AppDAO[IO]],
       mock[RuntimeServiceConfig],
       mock[KubernetesDnsCache[IO]],
-      mock[HttpAppDescriptorDAO[IO]],
       mock[HelmInterpreter[IO]],
       mock[Cache[IO, Long, OperationFuture[Operation, Operation]]],
       mock[OpenTelemetryMetrics[IO]],

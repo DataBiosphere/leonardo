@@ -9,7 +9,7 @@ import cats.syntax.all._
 import io.circe.Decoder
 import org.broadinstitute.dsde.workbench.leonardo.JsonCodec._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
-import org.broadinstitute.dsde.workbench.leonardo.dao.{AuthProviderException, GroupName, SamDAO}
+import org.broadinstitute.dsde.workbench.leonardo.dao.{AuthProviderException, SamDAO}
 import org.broadinstitute.dsde.workbench.leonardo.model._
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.model.{TraceId, UserInfo, WorkbenchEmail}
@@ -367,12 +367,6 @@ class SamAuthProvider[F[_]: OpenTelemetryMetrics](
           )
     } yield ()
 
-  override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[F, TraceId]): F[Boolean] =
-    samDao.isGroupMembersOrAdmin(config.customAppCreationAllowedGroup, userEmail)
-
-  override def isSasAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[F, TraceId]): F[Boolean] =
-    samDao.isGroupMembersOrAdmin(config.sasAppCreationAllowedGroup, userEmail)
-
   override def getLeoAuthToken: F[String] =
     for {
       auth <- samDao.getLeoAuthToken
@@ -385,9 +379,7 @@ class SamAuthProvider[F[_]: OpenTelemetryMetrics](
 
 final case class SamAuthProviderConfig(authCacheEnabled: Boolean,
                                        authCacheMaxSize: Int = 1000,
-                                       authCacheExpiryTime: FiniteDuration = 15 minutes,
-                                       customAppCreationAllowedGroup: GroupName,
-                                       sasAppCreationAllowedGroup: GroupName
+                                       authCacheExpiryTime: FiniteDuration = 15 minutes
 )
 
 private[leonardo] case class AuthCacheKey(samResourceType: SamResourceType,

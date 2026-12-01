@@ -68,27 +68,14 @@ class LeoMetricsMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with Test
 
   "LeoMetricsMonitor" should "count apps by status" in {
     val test = leoMetricsMonitor.countAppsByDbStatus(allApps)
-    // 10 apps
-    test.size shouldBe 5
-    // Cromwell on GCP on Terra
-    test.get(
-      AppStatusMetric(CloudProvider.Gcp, AppType.Cromwell, AppStatus.Running, RuntimeUI.Terra, cromwellChart)
-    ) shouldBe Some(1)
-    // Galaxy on GCP
+    test.size shouldBe 2
+    // Galaxy on GCP on Terra
     test.get(
       AppStatusMetric(CloudProvider.Gcp, AppType.Galaxy, AppStatus.Running, RuntimeUI.Terra, galaxyChart)
     ) shouldBe Some(1)
-    // Custom app on GCP
+    // Galaxy on GCP on AoU
     test.get(
-      AppStatusMetric(CloudProvider.Gcp, AppType.Custom, AppStatus.Running, RuntimeUI.Terra, customChart)
-    ) shouldBe Some(1)
-    // Cromwell on GCP on AoU
-    test.get(
-      AppStatusMetric(CloudProvider.Gcp, AppType.Cromwell, AppStatus.Running, RuntimeUI.AoU, cromwellChart)
-    ) shouldBe Some(1)
-    // RStudio on GCP on AoU
-    test.get(
-      AppStatusMetric(CloudProvider.Gcp, AppType.Allowed, AppStatus.Running, RuntimeUI.AoU, rstudioChart)
+      AppStatusMetric(CloudProvider.Gcp, AppType.Galaxy, AppStatus.Running, RuntimeUI.AoU, galaxyChart)
     ) shouldBe Some(1)
   }
 
@@ -128,26 +115,16 @@ class LeoMetricsMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with Test
   it should "health check apps" in {
     val test =
       leoMetricsMonitor
-        .countAppsByHealth(List(cromwellAppGcp, galaxyAppGcp, cromwellAppGcpAou))
+        .countAppsByHealth(List(galaxyAppGcp, galaxyAppGcpAou))
         .unsafeRunSync()(IORuntime.global)
-    // An up and a down metric for 3 services
-    test.size shouldBe 6
-    test.get(
-      AppHealthMetric(CloudProvider.Gcp,
-                      AppType.Cromwell,
-                      ServiceName("cromwell"),
-                      RuntimeUI.Terra,
-                      true,
-                      cromwellChart
-      )
-    ) shouldBe Some(1)
+    // An up and a down metric for 2 services
+    test.size shouldBe 4
     test.get(
       AppHealthMetric(CloudProvider.Gcp, AppType.Galaxy, ServiceName("galaxy"), RuntimeUI.Terra, true, galaxyChart)
     ) shouldBe Some(1)
     test.get(
-      AppHealthMetric(CloudProvider.Gcp, AppType.Cromwell, ServiceName("cromwell"), RuntimeUI.AoU, true, cromwellChart)
+      AppHealthMetric(CloudProvider.Gcp, AppType.Galaxy, ServiceName("galaxy"), RuntimeUI.AoU, true, galaxyChart)
     ) shouldBe Some(1)
-
   }
 
   it should "health check runtimes" in {
@@ -182,7 +159,7 @@ class LeoMetricsMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with Test
 
   // Data generators
 
-  private def genApp(appType: AppType, chart: Chart, isAou: Boolean, isCromwell: Boolean): KubernetesCluster = {
+  private def genApp(appType: AppType, chart: Chart, isAou: Boolean): KubernetesCluster = {
     val cluster = makeKubeCluster(1)
     val clusterWithAsyncFields = cluster.copy(asyncFields =
       Some(
@@ -207,30 +184,14 @@ class LeoMetricsMonitorSpec extends AnyFlatSpec with LeonardoTestSuite with Test
   def genService(name: String): KubernetesService =
     KubernetesService(ServiceId(-1), ServiceConfig(ServiceName(name), KubernetesServiceKindName("ClusterIP")))
 
-  private def cromwellAppGcp: KubernetesCluster =
-    genApp(AppType.Cromwell, cromwellChart, false, true)
   private def galaxyAppGcp: KubernetesCluster =
-    genApp(AppType.Galaxy, galaxyChart, false, false)
-  private def customAppGcp: KubernetesCluster =
-    genApp(AppType.Custom, customChart, false, false)
-  private def cromwellAppGcpAou: KubernetesCluster =
-    genApp(AppType.Cromwell, cromwellChart, true, true)
-  private def rstudioAppGcpAou: KubernetesCluster =
-    genApp(AppType.Allowed, rstudioChart, true, false)
+    genApp(AppType.Galaxy, galaxyChart, false)
+  private def galaxyAppGcpAou: KubernetesCluster =
+    genApp(AppType.Galaxy, galaxyChart, true)
 
-  private def cromwellChart = Chart.fromString("cromwell-0.0.1").get
   private def galaxyChart = Chart.fromString("galaxy-0.0.1").get
-  private def customChart = Chart.fromString("custom-0.0.1").get
-  private def rstudioChart = Chart.fromString("rstudio-0.0.1").get
 
-  private def allApps =
-    List(
-      cromwellAppGcp,
-      galaxyAppGcp,
-      customAppGcp,
-      cromwellAppGcpAou,
-      rstudioAppGcpAou
-    )
+  private def allApps = List(galaxyAppGcp, galaxyAppGcpAou)
 
   private def genRuntime(isJupyter: Boolean, isAou: Boolean, isGcp: Boolean): RuntimeMetrics =
     RuntimeMetrics(

@@ -299,8 +299,6 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
         baselineDependencies.authProvider,
         baselineDependencies.publisherQueue,
         Some(gcpDependencies.googleComputeService),
-        Some(gcpDependencies.googleResourceService),
-        gkeCustomAppConfig,
         baselineDependencies.samService
       )
 

@@ -132,8 +132,6 @@ class AllowlistAuthProvider(config: Config) extends LeoAuthProvider[IO] {
     }
   } yield ()
 
-  override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] = IO.pure(true)
-
   override def filterWorkspaceOwner(resources: NonEmptyList[WorkspaceResourceSamResourceId], userInfo: UserInfo)(
     implicit ev: Ask[IO, TraceId]
   ): IO[Set[WorkspaceResourceSamResourceId]] = IO.pure(resources.toList.toSet)
@@ -163,8 +161,6 @@ class AllowlistAuthProvider(config: Config) extends LeoAuthProvider[IO] {
         case false => None
       }
     }
-
-  override def isSasAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] = IO.pure(true)
 
   override def getLeoAuthToken: IO[String] = IO.pure("")
 }

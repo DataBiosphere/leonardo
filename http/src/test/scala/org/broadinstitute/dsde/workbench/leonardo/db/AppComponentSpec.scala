@@ -85,6 +85,49 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     cols shouldBe ((Some(savedCluster.cloudContext.cloudProvider), Some(savedCluster.cloudContext.asCloudContextDb)))
   }
 
+  it should "ignore rows of app types Leo no longer supports" in isolatedDbTest {
+    val savedCluster = makeKubeCluster(1).save()
+    val savedNodepool = makeNodepool(1, savedCluster.id).save()
+    val cloudContext = savedCluster.cloudContext
+    val workspaceId = WorkspaceId(UUID.randomUUID())
+    val galaxyApp = makeApp(1, savedNodepool.id, workspaceId = workspaceId).save()
+    val oldApps = List(
+      ("CROMWELL", AppStatus.Error),
+      ("ALLOWED", AppStatus.Deleted),
+      ("CUSTOM", AppStatus.Running)
+    ).zipWithIndex.map { case ((appType, status), i) =>
+      val app = makeApp(i + 2, savedNodepool.id, workspaceId = workspaceId, status = status)
+        .copy(autodelete = Autodelete(true, Some(AutodeleteThreshold(1))))
+        .save()
+      dbFutureValue(sqlu"UPDATE APP SET appType = $appType WHERE id = ${app.id.id}")
+      app
+    }
+
+    val listed = dbFutureValue(KubernetesServiceDbQueries.listFullApps(Some(cloudContext), includeDeleted = true))
+    listed.flatMap(_.nodepools).flatMap(_.apps).map(_.id) shouldBe List(galaxyApp.id)
+    val listedByWorkspace =
+      dbFutureValue(KubernetesServiceDbQueries.listFullAppsByWorkspaceId(Some(workspaceId), includeDeleted = true))
+    listedByWorkspace.flatMap(_.nodepools).flatMap(_.apps).map(_.id) shouldBe List(galaxyApp.id)
+    dbFutureValue(KubernetesServiceDbQueries.listMonitoredApps) shouldBe List.empty
+    dbFutureValue(KubernetesServiceDbQueries.listAppsForMetrics)
+      .flatMap(_.nodepools)
+      .flatMap(_.apps)
+      .map(_.id) shouldBe List(galaxyApp.id)
+    dbFutureValue(appQuery.getAppsReadyToAutoDelete) shouldBe Seq.empty
+
+    oldApps.foreach { app =>
+      dbFutureValue(KubernetesServiceDbQueries.getFullAppById(cloudContext, app.id)) shouldBe None
+      dbFutureValue(KubernetesServiceDbQueries.getFullAppByName(cloudContext, app.appName)) shouldBe None
+      dbFutureValue(KubernetesServiceDbQueries.getActiveFullAppByName(cloudContext, app.appName)) shouldBe None
+      dbFutureValue(
+        KubernetesServiceDbQueries.getActiveFullAppByWorkspaceIdAndAppName(workspaceId, app.appName)
+      ) shouldBe None
+      dbFutureValue(appQuery.getAppByName(app.appName)) shouldBe None
+      dbFutureValue(appQuery.getAppType(app.appName)) shouldBe None
+      dbFutureValue(appQuery.getLastUsedApp(app.id, None)) shouldBe None
+    }
+  }
+
   it should "save complex app" in isolatedDbTest {
     val savedCluster1 = makeKubeCluster(1).save()
     val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()

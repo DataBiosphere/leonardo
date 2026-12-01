@@ -207,7 +207,6 @@ object JsonCodec {
     "traceId"
   )(x => RuntimeError.unapply(x).get)
   implicit val errorSourceEncoder: Encoder[ErrorSource] = Encoder.encodeString.contramap(_.toString)
-  implicit val allowedChartNameEncoder: Encoder[AllowedChartName] = Encoder.encodeString.contramap(_.asString)
   implicit val chartNameEncoder: Encoder[ChartName] = Encoder.encodeString.contramap(_.asString)
   implicit val errorActionEncoder: Encoder[ErrorAction] = Encoder.encodeString.contramap(_.toString)
   implicit val appErrorEncoder: Encoder[AppError] =
@@ -600,8 +599,6 @@ object JsonCodec {
     Decoder.decodeString.emap(s => AppType.stringToObject.get(s).toRight(s"Invalid app type ${s}"))
 
   implicit val chartNameDecoder: Decoder[ChartName] = Decoder.decodeString.map(ChartName)
-  implicit val allowedChartNameDecoder: Decoder[AllowedChartName] =
-    Decoder.decodeString.emap(x => AllowedChartName.stringToObject.get(x).toRight("chart name not allowed"))
 
   implicit val apiServerIpDecoder: Decoder[KubernetesApiServerIp] = Decoder.decodeString.map(KubernetesApiServerIp)
   implicit val networkNameDecoder: Decoder[NetworkName] = Decoder.decodeString.map(NetworkName)

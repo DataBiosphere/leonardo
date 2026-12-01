@@ -53,9 +53,5 @@ final case class AppCreationException(message: String, traceId: Option[TraceId] 
   override def getMessage: String = message
 }
 
-final case class AppDeletionException(message: String) extends Exception {
-  override def getMessage: String = message
-}
-
 final case class DiskNotFoundForAppException(appId: AppId, traceId: TraceId)
     extends LeoException(s"No persistent disk found for ${appId}", traceId = Some(traceId))

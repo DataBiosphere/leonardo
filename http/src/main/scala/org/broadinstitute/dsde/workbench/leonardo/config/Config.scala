@@ -388,15 +388,7 @@ object Config {
       SamAuthProviderConfig(
         config.getOrElse("notebookAuthCacheEnabled", true),
         config.getAs[Int]("notebookAuthCacheMaxSize").getOrElse(1000),
-        config.getAs[FiniteDuration]("notebookAuthCacheExpiryTime").getOrElse(15 minutes),
-        config
-          .getOrElse[GroupName]("customAppCreationAllowedGroup",
-                                throw new Exception("No customAppCreationAllowedGroup key found")
-          ),
-        config
-          .getOrElse[GroupName]("sasAppCreationAllowedGroup",
-                                throw new Exception("No sasAppCreationAllowedGroup key found")
-          )
+        config.getAs[FiniteDuration]("notebookAuthCacheExpiryTime").getOrElse(15 minutes)
       )
   }
 
@@ -476,10 +468,6 @@ object Config {
   }
 
   implicit private val networkTagValueReader: ValueReader[NetworkTag] = stringValueReader.map(NetworkTag)
-  implicit private val containerRegistryUsernameValueReader: ValueReader[ContainerRegistryUsername] =
-    stringValueReader.map(ContainerRegistryUsername)
-  implicit private val containerRegistryPasswordValueReader: ValueReader[ContainerRegistryPassword] =
-    stringValueReader.map(ContainerRegistryPassword)
   implicit private val firewallRuleNameValueReader: ValueReader[FirewallRuleName] =
     stringValueReader.map(FirewallRuleName)
   implicit private val networkLabelValueReader: ValueReader[NetworkLabel] = stringValueReader.map(NetworkLabel)
@@ -503,14 +491,6 @@ object Config {
         c.getInt("max-concurrent-tasks")
       )
   }
-
-  implicit private val customApplicationAllowListConfigReader: ValueReader[CustomApplicationAllowListConfig] =
-    ValueReader.relative { config =>
-      CustomApplicationAllowListConfig(
-        config.getStringList("default").asScala.toList,
-        config.getStringList("highSecurity").asScala.toList
-      )
-    }
 
   val dateAccessUpdaterConfig = config.as[DateAccessedUpdaterConfig]("dateAccessedUpdater")
   val applicationConfig = config.as[ApplicationConfig]("application")
@@ -669,8 +649,6 @@ object Config {
   implicit private val releaseNameSuffixReader: ValueReader[ReleaseNameSuffix] =
     stringValueReader.map(ReleaseNameSuffix)
   implicit private val dbPasswordReader: ValueReader[DbPassword] = stringValueReader.map(DbPassword)
-  implicit private val cromwellBackendNameReader: ValueReader[CromwellBackendName] =
-    stringValueReader.map(CromwellBackendName)
   implicit private val galaxyOrchUrlReader: ValueReader[GalaxyOrchUrl] = stringValueReader.map(GalaxyOrchUrl)
   implicit private val galaxyDrsUrlReader: ValueReader[GalaxyDrsUrl] = stringValueReader.map(GalaxyDrsUrl)
 
@@ -700,54 +678,6 @@ object Config {
       config.as[String]("postgresDiskNameSuffix"),
       config.as[DiskSize]("postgresDiskSizeGB"),
       config.as[BlockSize]("postgresDiskBlockSize")
-    )
-  }
-
-  implicit private val cromwellAppConfigReader: ValueReader[CromwellAppConfig] = ValueReader.relative { config =>
-    CromwellAppConfig(
-      chartName = config.as[ChartName]("chartName"),
-      chartVersion = config.as[ChartVersion]("chartVersion"),
-      namespaceNameSuffix = config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
-      releaseNameSuffix = config.as[ReleaseNameSuffix]("releaseNameSuffix"),
-      services = config.as[List[ServiceConfig]]("services"),
-      serviceAccountName = config.as[ServiceAccountName]("serviceAccountName"),
-      dbPassword = config.as[DbPassword]("dbPassword"),
-      enabled = config.as[Boolean]("enabled"),
-      backend = config.as[CromwellBackendName]("backend")
-    )
-  }
-
-  implicit private val customAppConfigReader: ValueReader[CustomAppConfig] = ValueReader.relative { config =>
-    CustomAppConfig(
-      config.as[ChartName]("chartName"),
-      config.as[ChartVersion]("chartVersion"),
-      config.as[ReleaseNameSuffix]("releaseNameSuffix"),
-      config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
-      config.as[ServiceAccountName]("serviceAccountName"),
-      config.as[CustomApplicationAllowListConfig]("customApplicationAllowList"),
-      config.as[Boolean]("enabled")
-    )
-  }
-
-  implicit private val containerRegistryConfigReader: ValueReader[ContainerRegistryCredentials] = ValueReader.relative {
-    config =>
-      ContainerRegistryCredentials(
-        config.as[ContainerRegistryUsername]("sasRegistryUsername"),
-        config.as[ContainerRegistryPassword]("sasRegistryPassword")
-      )
-  }
-
-  implicit private val aouAppConfigReader: ValueReader[AllowedAppConfig] = ValueReader.relative { config =>
-    AllowedAppConfig(
-      config.as[ChartName]("chartName"),
-      config.as[ChartVersion]("rstudioChartVersion"),
-      config.as[ChartVersion]("sasChartVersion"),
-      config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
-      config.as[ReleaseNameSuffix]("releaseNameSuffix"),
-      config.as[List[ServiceConfig]]("services"),
-      config.as[ServiceAccountName]("serviceAccountName"),
-      config.as[ContainerRegistryCredentials]("sasContainerRegistry"),
-      config.as[Int]("numOfReplicas")
     )
   }
 
@@ -788,9 +718,6 @@ object Config {
   val gkeGalaxyNodepoolConfig = config.as[GalaxyNodepoolConfig]("gke.galaxyNodepool")
   val gkeIngressConfig = config.as[KubernetesIngressConfig]("gke.ingress")
   val gkeGalaxyAppConfig = config.as[GalaxyAppConfig]("gke.galaxyApp")
-  val gkeCromwellAppConfig = config.as[CromwellAppConfig]("gke.cromwellApp")
-  val gkeCustomAppConfig = config.as[CustomAppConfig]("gke.customApp")
-  val gkeAllowedAppConfig = config.as[AllowedAppConfig]("gke.allowedApp")
   val gkeNodepoolConfig = NodepoolConfig(gkeDefaultNodepoolConfig, gkeGalaxyNodepoolConfig)
   val gkeGalaxyDiskConfig = config.as[GalaxyDiskConfig]("gke.galaxyDisk")
 
@@ -811,17 +738,10 @@ object Config {
     gkeIngressConfig,
     gkeGalaxyAppConfig,
     gkeGalaxyDiskConfig,
-    ConfigReader.appConfig.persistentDisk,
-    gkeCromwellAppConfig,
-    gkeCustomAppConfig,
-    gkeAllowedAppConfig
+    ConfigReader.appConfig.persistentDisk
   )
 
-  val appServiceConfig = AppServiceConfig(
-    config.getBoolean("app-service.enable-custom-app-check"),
-    config.getBoolean("app-service.enable-sas-app"),
-    leoKubernetesConfig
-  )
+  val appServiceConfig = AppServiceConfig(leoKubernetesConfig)
   val pubsubConfig = config.as[PubsubConfig]("pubsub")
   val topic = ProjectTopicName.of(pubsubConfig.pubsubGoogleProject.value, pubsubConfig.topicName)
 

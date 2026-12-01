@@ -240,8 +240,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
       ),
       errors,
       app.customEnvironmentVariables.getOrElse(Map.empty),
-      app.descriptorPath,
-      app.extraArgs.getOrElse(List.empty),
       app.sourceWorkspaceId,
       app.numOfReplicas,
       app.autodelete,
@@ -310,8 +308,8 @@ object appQuery extends TableQuery(new AppTable(_)) {
         namespaceName,
         diskOpt.map(_.id),
         if (saveApp.app.customEnvironmentVariables.isEmpty) None else Some(saveApp.app.customEnvironmentVariables),
-        saveApp.app.descriptorPath,
-        if (saveApp.app.extraArgs.isEmpty) None else Some(saveApp.app.extraArgs),
+        None,
+        None,
         saveApp.app.sourceWorkspaceId,
         saveApp.app.numOfReplicas,
         saveApp.app.autodelete,
@@ -354,7 +352,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
   def getNonDeletedAppsByNodepool(
     nodepoolId: NodepoolLeoId
   )(implicit ec: ExecutionContext): DBIO[Vector[GetAppsByNodepoolResult]] =
-    appQuery
+    supportedAppQuery
       .filter(_.nodepoolId === nodepoolId)
       .filter(_.status =!= (AppStatus.Deleted: AppStatus))
       .result
@@ -388,7 +386,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
     getByIdQuery(id).result.map(_.headOption.flatMap(_.diskId))
 
   def getLastUsedApp(id: AppId, traceId: Option[TraceId])(implicit ec: ExecutionContext): DBIO[Option[LastUsedApp]] =
-    appQuery.filter(_.id === id).result.flatMap { x =>
+    getByIdQuery(id).result.flatMap { x =>
       x.headOption.traverse[DBIO, LastUsedApp] { case app =>
         app.customEnvironmentVariables match {
           case None =>
@@ -421,7 +419,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
     val tsdiff = SimpleFunction.ternary[String, Instant, Instant, AutodeleteThreshold]("TIMESTAMPDIFF")
     val minute = SimpleLiteral[String]("MINUTE")
 
-    val baseQuery = appQuery
+    val baseQuery = supportedAppQuery
       .filter(_.autodeleteEnabled === true)
       .filter(record => tsdiff(minute, record.dateAccessed, now) >= record.autodeleteThreshold)
       .filter(_.status inSetBind AppStatus.deletableStatuses)
@@ -446,14 +444,15 @@ object appQuery extends TableQuery(new AppTable(_)) {
   def getAppStatus(id: AppId): DBIO[Option[AppStatus]] =
     getByIdQuery(id).map(_.status).result.headOption
 
-  def getAppChart(id: AppId): DBIO[Option[Chart]] =
-    getByIdQuery(id).map(_.chart).result.headOption
+  // Rows of app types that Leo no longer supports cannot be decoded, so reads skip them.
+  private[db] def supportedAppQuery: Query[AppTable, AppRecord, Seq] =
+    appQuery.filter(_.appType inSetBind AppType.values)
 
   private[db] def getByIdQuery(id: AppId) =
-    appQuery.filter(_.id === id)
+    supportedAppQuery.filter(_.id === id)
 
   private[db] def findByNameQuery(appName: AppName): Query[AppTable, AppRecord, Seq] =
-    appQuery.filter(_.appName === appName)
+    supportedAppQuery.filter(_.appName === appName)
 
   private[db] def findActiveByNameQuery(
     appName: AppName
@@ -461,7 +460,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
     nonDeletedAppQuery.filter(_.appName === appName)
 
   private[db] def nonDeletedAppQuery: Query[AppTable, AppRecord, Seq] =
-    appQuery
+    supportedAppQuery
       .filter(_.status =!= (AppStatus.Deleted: AppStatus))
       .filter(_.destroyedDate === dummyDate)
 

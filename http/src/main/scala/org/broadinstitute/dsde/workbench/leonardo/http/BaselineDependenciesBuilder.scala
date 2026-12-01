@@ -181,9 +181,6 @@ class BaselineDependenciesBuilder {
         buildHttpClient(galaxySslContext, proxyNetwork, None, false)
           .map(vmClient => new HttpAppDAO(kubernetesDnsCache, appClient, vmClient))
       }
-      appDescriptorDAO <- buildHttpClient(sslContext, proxyNetwork, None, true).map(client =>
-        new HttpAppDescriptorDAO(client)
-      )
       dockerDao <- buildHttpClient(sslContext, proxyNetwork, None, true).map(client => HttpDockerDAO[F](client))
 
       // Set up identity providers
@@ -309,7 +306,6 @@ class BaselineDependenciesBuilder {
       appDAO,
       runtimeServiceConfig,
       kubernetesDnsCache,
-      appDescriptorDAO,
       helmClient,
       operationFutureCache,
       openTelemetry,
@@ -507,7 +503,6 @@ final case class BaselineDependencies[F[_]](
   appDAO: AppDAO[F],
   runtimeServicesConfig: RuntimeServiceConfig,
   kubernetesDnsCache: KubernetesDnsCache[F],
-  appDescriptorDAO: HttpAppDescriptorDAO[F],
   helmClient: HelmInterpreter[F],
   operationFutureCache: Cache[F, Long, OperationFuture[Operation, Operation]],
   openTelemetryMetrics: OpenTelemetryMetrics[F],

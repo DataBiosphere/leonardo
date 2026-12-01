@@ -9,14 +9,12 @@ import cats.effect.Async
 import cats.effect.std.Queue
 import cats.mtl.Ask
 import cats.syntax.all._
-import monocle.macros.syntax.lens._
 import org.apache.commons.lang3.RandomStringUtils
 import org.broadinstitute.dsde.workbench.google2.GKEModels.{KubernetesClusterName, NodepoolName}
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.NamespaceName
 import org.broadinstitute.dsde.workbench.google2.{
   DiskName,
   GoogleComputeService,
-  GoogleResourceService,
   KubernetesName,
   Location,
   MachineTypeName,
@@ -42,8 +40,7 @@ import org.broadinstitute.dsde.workbench.leonardo.monitor.{ClusterNodepoolAction
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.model.{TraceId, UserInfo, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
-import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
-import org.http4s.Uri
+import org.broadinstitute.dsp.{ChartVersion, Release}
 import org.typelevel.log4cats.StructuredLogger
 import slick.jdbc.TransactionIsolation
 
@@ -55,8 +52,6 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
                                                 authProvider: LeoAuthProvider[F],
                                                 publisherQueue: Queue[F, LeoPubsubMessage],
                                                 computeService: Option[GoogleComputeService[F]],
-                                                googleResourceService: Option[GoogleResourceService[F]],
-                                                customAppConfig: CustomAppConfig,
                                                 samService: SamService[F]
 )(implicit
   F: Async[F],
@@ -89,59 +84,6 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       _ <- F.raiseWhen(!hasPermission)(ForbiddenError(userEmail))
 
       enableIntraNodeVisibility = req.labels.get(AOU_UI_LABEL).exists(x => x == "true")
-      _ <- req.appType match {
-        case AppType.Galaxy | AppType.Cromwell =>
-          F.unit
-        case AppType.Allowed =>
-          req.allowedChartName match {
-            case Some(cn) =>
-              cn match {
-                case AllowedChartName.RStudio => F.unit
-                case AllowedChartName.Sas =>
-                  if (config.enableSasApp) {
-                    if (enableIntraNodeVisibility) {
-                      checkIfSasAppCreationIsAllowed(userEmail, googleProject)
-                    } else {
-                      authProvider.isSasAppAllowed(userEmail) flatMap { res =>
-                        if (res) {
-                          F.unit
-                        } else
-                          F.raiseError[Unit](
-                            AuthenticationError(Some(userEmail),
-                                                "You need to obtain a license in order to create a SAS App"
-                            )
-                          )
-                      }
-                    }
-                  } else
-                    F.raiseError[Unit](
-                      AuthenticationError(
-                        Some(userEmail),
-                        "SAS is not enabled. Please contact your administrator."
-                      )
-                    )
-              }
-            case None =>
-              F.raiseError(
-                BadRequestException("when AppType is ALLOWED, allowedChartName needs to be specified",
-                                    Some(ctx.traceId)
-                )
-              )
-          }
-        case AppType.Custom =>
-          req.descriptorPath match {
-            case Some(descriptorPath) =>
-              checkIfAppCreationIsAllowed(userEmail, googleProject, descriptorPath)
-            case None =>
-              F.raiseError(
-                BadRequestException(
-                  "DescriptorPath is undefined - when AppType is Custom, descriptorPath should be defined.",
-                  Some(ctx.traceId)
-                )
-              )
-          }
-      }
-
       appOpt <- KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(googleProject), appName).transaction
       _ <- appOpt.fold(F.unit)(c =>
         F.raiseError[Unit](AppAlreadyExistsException(cloudContext, appName, c.app.status, ctx.traceId))
@@ -216,18 +158,13 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
 
         clusterId = saveClusterResult.minimalCluster.id
 
-        machineConfigFromReqAndConfig = req.kubernetesRuntimeConfig.getOrElse(
+        machineConfig = req.kubernetesRuntimeConfig.getOrElse(
           KubernetesRuntimeConfig(
             config.leoKubernetesConfig.nodepoolConfig.galaxyNodepoolConfig.numNodes,
             config.leoKubernetesConfig.nodepoolConfig.galaxyNodepoolConfig.machineType,
             config.leoKubernetesConfig.nodepoolConfig.galaxyNodepoolConfig.autoscalingEnabled
           )
         )
-
-        // Always allow autoScaling for ALLOWED appType
-        machineConfig =
-          if (AppType.Allowed == req.appType) machineConfigFromReqAndConfig.copy(autoscalingEnabled = true)
-          else machineConfigFromReqAndConfig
 
         // We want to know if the user already has a nodepool with the requested config that can be re-used
         userNodepoolOpt <- nodepoolQuery
@@ -726,99 +663,6 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
     )
   }
 
-  /**
-   * Short-cuit if app creation isn't allowed, and return whether or not the user's project is AoU project
-   *
-   * @param userEmail
-   * @param googleProject
-   * @param descriptorPath
-   * @param ev
-   * @return
-   */
-  private[service] def checkIfAppCreationIsAllowed(userEmail: WorkbenchEmail,
-                                                   googleProject: GoogleProject,
-                                                   descriptorPath: Uri
-  )(implicit
-    ev: Ask[F, TraceId]
-  ): F[Unit] =
-    if (config.enableCustomAppCheck)
-      for {
-        ctx <- ev.ask
-
-        allowedOrError <-
-          for {
-            projectLabels <- googleResourceService.get.getLabels(googleProject)
-            isAppAllowed <- projectLabels match {
-              case Some(labels) =>
-                labels.get(SECURITY_GROUP) match {
-                  case Some(securityGroupValue) =>
-                    val appAllowList =
-                      if (securityGroupValue == SECURITY_GROUP_HIGH)
-                        customAppConfig.customApplicationAllowList.highSecurity
-                      else customAppConfig.customApplicationAllowList.default
-                    if (appAllowList.contains(descriptorPath.toString()))
-                      authProvider.isCustomAppAllowed(userEmail) map { res =>
-                        if (res) Right(())
-                        else Left("No labels found for this project. User is not in CUSTOM_APP_USERS group")
-                      }
-                    else
-                      F.pure(s"${descriptorPath.toString()} is not in app allow list.".asLeft[Unit])
-                  case None =>
-                    authProvider.isCustomAppAllowed(userEmail) map { res =>
-                      if (res) Right(())
-                      else Left("No security-group found for this project. User is not in CUSTOM_APP_USERS group")
-                    }
-                }
-              case None =>
-                authProvider.isCustomAppAllowed(userEmail) map { res =>
-                  if (res) Right(())
-                  else Left("No labels found for this project. User is not in CUSTOM_APP_USERS group")
-                }
-            }
-          } yield isAppAllowed
-
-        _ <- allowedOrError match {
-          case Left(error) =>
-            log.info(Map("traceId" -> ctx.asString))(error) >> F.raiseError(ForbiddenError(userEmail, Some(ctx)))
-          case Right(_) => F.unit
-        }
-      } yield ()
-    else F.unit
-
-  private[service] def checkIfSasAppCreationIsAllowed(userEmail: WorkbenchEmail, googleProject: GoogleProject)(implicit
-    ev: Ask[F, TraceId]
-  ): F[Unit] =
-    for {
-      ctx <- ev.ask
-
-      projectLabels <- googleResourceService.get.getLabels(googleProject)
-
-      allowedOrError = projectLabels match {
-        case Some(labels) =>
-          labels.get(SECURITY_GROUP) match {
-            case Some(securityGroupValue) =>
-              if (securityGroupValue == SECURITY_GROUP_HIGH)
-                Right(true)
-              else
-                Left(
-                  s"SAS is not supported for this project because the project doesn't have proper value for ${SECURITY_GROUP} label"
-                )
-            case None =>
-              Left(
-                s"SAS is not supported for this project because the project doesn't have value for ${SECURITY_GROUP} label"
-              )
-          }
-        case None =>
-          Left(s"SAS is not supported for this project because the project doesn't have ${SECURITY_GROUP} label")
-      }
-
-      _ <- allowedOrError match {
-        case Left(error) =>
-          log.info(Map("traceId" -> ctx.asString))(error) >> F.raiseError(ForbiddenError(userEmail, Some(ctx)))
-        case Right(_) => F.unit
-      }
-    } yield ()
-
   private def getLastUsedAppForDisk(
     req: CreateAppRequest,
     diskResultOpt: Option[PersistentDiskRequestResult]
@@ -831,9 +675,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
         } else {
           (diskResult.disk.formattedBy, diskResult.disk.appRestore) match {
             case (Some(FormattedBy.Galaxy), Some(GalaxyRestore(_, _))) |
-                (Some(FormattedBy.Galaxy), Some(AppRestore.Other(_))) |
-                (Some(FormattedBy.Cromwell), Some(AppRestore.Other(_))) |
-                (Some(FormattedBy.Allowed), Some(AppRestore.Other(_))) =>
+                (Some(FormattedBy.Galaxy), Some(AppRestore.Other(_))) =>
               val lastUsedBy = diskResult.disk.appRestore.get.lastUsedBy
               for {
                 lastUsedOpt <- appQuery.getLastUsedApp(lastUsedBy, Some(ctx.traceId)).transaction
@@ -857,23 +699,10 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
             // be reused as a fresh install.
             case (Some(FormattedBy.Galaxy), None) =>
               F.pure(none[LastUsedApp])
-            case (Some(FormattedBy.Cromwell), None) | (Some(FormattedBy.Allowed), None) =>
-              F.raiseError[Option[LastUsedApp]](
-                new LeoException(s"Existing ${diskResult.disk.id} found, but no restore info found in DB",
-                                 traceId = Some(ctx.traceId)
-                )
-              )
-            case (Some(FormattedBy.Custom), _) =>
-              F.raiseError[Option[LastUsedApp]](
-                new LeoException(
-                  "Custom app disk reattachment is not supported",
-                  traceId = Some(ctx.traceId)
-                )
-              )
             case (None, _) =>
               F.raiseError[Option[LastUsedApp]](
                 new LeoException(
-                  "Disk is not formatted yet. Only disks previously used by galaxy/cromwell/rstudio app can be re-used to create a new galaxy/cromwell/rstudio app",
+                  "Disk is not formatted yet. Only disks previously used by a galaxy app can be re-used to create a new galaxy app",
                   traceId = Some(ctx.traceId)
                 )
               )
@@ -881,7 +710,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
               F.raiseError[Option[LastUsedApp]](
                 DiskAlreadyFormattedError(
                   diskResult.disk.formattedBy.get,
-                  s"${FormattedBy.Cromwell.asString} or ${FormattedBy.Galaxy.asString} or ${FormattedBy.Allowed.asString}",
+                  FormattedBy.Galaxy.asString,
                   ctx.traceId
                 )
               )
@@ -1022,14 +851,10 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
         userEmail,
         googleServiceAccount
       ).toMap ++ req.labels
+    val galaxyAppConfig = config.leoKubernetesConfig.galaxyAppConfig
     for {
-      // Validate app type
-      gkeAppConfig <- KubernetesAppConfig
-        .configForTypeAndCloud(req.appType, cloudContext.cloudProvider)
-        .toRight(AppTypeNotSupportedOnCloudException(cloudContext.cloudProvider, req.appType, ctx.traceId))
-
       // Check if app type is enabled
-      _ <- Either.cond(gkeAppConfig.enabled, (), AppTypeNotEnabledException(req.appType, ctx.traceId))
+      _ <- Either.cond(galaxyAppConfig.enabled, (), AppTypeNotEnabledException(req.appType, ctx.traceId))
 
       // check the labels do not contain forbidden keys
       labels <-
@@ -1064,30 +889,19 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       uid = s"${RandomStringUtils.secureStrong().nextAlphabetic(1)}${RandomStringUtils.secureStrong().nextAlphanumeric(5)}".toLowerCase
       namespaceName <- lastUsedApp.fold(
         KubernetesName.withValidation(
-          s"${uid}-${gkeAppConfig.namespaceNameSuffix.value}",
+          s"${uid}-${galaxyAppConfig.namespaceNameSuffix.value}",
           NamespaceName.apply
         )
       )(app => app.namespaceName.asRight[Throwable])
 
-      potentialNewChart =
-        if (req.appType == AppType.Allowed) {
-          val chartVersion = req.allowedChartName.get match {
-            case AllowedChartName.RStudio => config.leoKubernetesConfig.allowedAppConfig.rstudioChartVersion
-            case AllowedChartName.Sas     => config.leoKubernetesConfig.allowedAppConfig.sasChartVersion
-          }
-          gkeAppConfig.chart
-            .lens(_.name)
-            .modify(cn => ChartName(cn.asString + req.allowedChartName.map(_.asString).get))
-            .lens(_.version)
-            .modify(_ => chartVersion)
-        } else gkeAppConfig.chart
+      potentialNewChart = galaxyAppConfig.chart
 
       chart = lastUsedApp
         .map { lastUsed =>
           // if there's a patch version bump, then we use the later version defined in leo config; otherwise, we use lastUsed chart definition
           if (
             lastUsed.chart.name == potentialNewChart.name && isPatchVersionDifference(lastUsed.chart.version,
-                                                                                      gkeAppConfig.chartVersion
+                                                                                      galaxyAppConfig.chartVersion
             )
           )
             potentialNewChart
@@ -1098,16 +912,11 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       release <- lastUsedApp.fold(
         KubernetesName
           .withValidation(
-            s"${uid}-${gkeAppConfig.releaseNameSuffix.value}",
+            s"${uid}-${galaxyAppConfig.releaseNameSuffix.value}",
             Release.apply
           )
       )(app => app.release.asRight[Throwable])
-      services = gkeAppConfig.kubernetesServices
-
-      numOfReplicas =
-        if (req.appType == AppType.Allowed)
-          Some(config.leoKubernetesConfig.allowedAppConfig.numOfReplicas)
-        else None
+      services = galaxyAppConfig.kubernetesServices
 
       autodeleteEnabled = req.autodeleteEnabled.getOrElse(false)
       _ <- validateAutodelete(autodeleteEnabled, req.autodeleteThreshold, ctx.traceId)
@@ -1130,14 +939,12 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
           namespaceName,
           diskOpt,
           services,
-          Option(gkeAppConfig.serviceAccountName)
+          Option(galaxyAppConfig.serviceAccountName)
         ),
         List.empty,
         customEnvironmentVariables,
-        req.descriptorPath,
-        req.extraArgs,
         req.sourceWorkspaceId,
-        numOfReplicas,
+        None,
         Autodelete(autodeleteEnabled, req.autodeleteThreshold),
         autopilot,
         req.bucketNameToMount
@@ -1277,10 +1084,7 @@ object LeoAppServiceInterp {
                                  ingressConfig: KubernetesIngressConfig,
                                  galaxyAppConfig: GalaxyAppConfig,
                                  galaxyDiskConfig: GalaxyDiskConfig,
-                                 diskConfig: PersistentDiskConfig,
-                                 cromwellAppConfig: CromwellAppConfig,
-                                 customAppConfig: CustomAppConfig,
-                                 allowedAppConfig: AllowedAppConfig
+                                 diskConfig: PersistentDiskConfig
   )
 
   private[http] def isPatchVersionDifference(a: ChartVersion, b: ChartVersion): Boolean = {
@@ -1289,22 +1093,9 @@ object LeoAppServiceInterp {
     aSplited(0) == bSplited(0) && aSplited(1) == bSplited(1)
   }
 
-  private[http] def checkIfCanBeDeleted(appType: AppType, appStatus: AppStatus): Either[String, Unit] = {
-    val deletable =
-      appType match {
-        case AppType.Galaxy =>
-          AppStatus.deletableStatuses.contains(appStatus)
-        case _ =>
-          // As of 10/26/2023.
-          // Right now, this is the exact same as Galaxy.
-          // But hopefully we can relax this in the future for non-Galaxy apps
-          // If this code is still here in 6 months.
-          // We should just abandon the attempt to relax AppStatus requirement for deleteApp.
-          AppStatus.deletableStatuses.contains(appStatus)
-      }
-    if (deletable) Right(())
+  private[http] def checkIfCanBeDeleted(appType: AppType, appStatus: AppStatus): Either[String, Unit] =
+    if (AppStatus.deletableStatuses.contains(appStatus)) Right(())
     else Left(s"${appType} can not be deleted in ${appStatus} status.")
-  }
 
   /**
    * Shared apps are represented as kubernetes-app-shared resources in Sam and have an "owner" role.
@@ -1416,13 +1207,6 @@ case class AppStopStartNotSupportedException(cloudContext: CloudContext,
 ) extends LeoException(
       s"App ${cloudContext.asStringWithProvider}/${appName.value} of type ${appType} does not support stop or start. Trace ID: ${traceId.asString}",
       StatusCodes.BadRequest,
-      traceId = Some(traceId)
-    )
-
-case class AppTypeNotSupportedOnCloudException(cloudProvider: CloudProvider, appType: AppType, traceId: TraceId)
-    extends LeoException(
-      s"Apps of type ${appType.toString} not supported on ${cloudProvider.asString}. Trace ID: ${traceId.asString}",
-      StatusCodes.Conflict,
       traceId = Some(traceId)
     )
 
