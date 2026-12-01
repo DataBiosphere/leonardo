@@ -25,7 +25,7 @@ import scala.concurrent.ExecutionContext
 
 final case class AppRecord(id: AppId,
                            // References the placeholder NODEPOOL row, see galaxyVmPlaceholderQuery
-                           nodepoolId: Long,
+                           nodepoolId: Option[Long],
                            cloudContext: CloudContext,
                            appType: AppType,
                            appName: AppName,
@@ -47,13 +47,16 @@ final case class AppRecord(id: AppId,
                            numOfReplicas: Option[Int],
                            autodelete: Autodelete,
                            autopilot: Option[Autopilot],
-                           bucketNameToMount: Option[GcsBucketName]
+                           bucketNameToMount: Option[GcsBucketName],
+                           // Machine type and external IP of the VM that runs the app
+                           machineType: Option[MachineTypeName],
+                           hostIp: Option[IP]
 )
 
 class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
   // unique (appName, nodepoolId, workspaceId, destroyedDate)
   def id = column[AppId]("id", O.PrimaryKey, O.AutoInc)
-  def nodepoolId = column[Long]("nodepoolId")
+  def nodepoolId = column[Option[Long]]("nodepoolId")
   def appType = column[AppType]("appType", O.Length(254))
   def appName = column[AppName]("appName", O.Length(254))
   def appAccessScope = column[Option[AppAccessScope]]("appAccessScope", O.Length(254))
@@ -85,6 +88,8 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
   def bucketNameToMount = column[Option[GcsBucketName]]("bucketNameToMount")
   def cloudProvider = column[Option[CloudProvider]]("cloudProvider", O.Length(50))
   def cloudContextDb = column[Option[CloudContextDb]]("cloudContext", O.Length(254))
+  def machineType = column[Option[MachineTypeName]]("machineType", O.Length(254))
+  def hostIp = column[Option[IP]]("hostIp", O.Length(254))
 
   def * =
     (
@@ -110,7 +115,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
       // combine these values to allow tuple creation; longer than 22 elements is not allowed
       (autodeleteEnabled, autodeleteThreshold),
       (autopilotEnabled, computeClass, cpu, memory, ephemeralStorage),
-      (bucketNameToMount, cloudProvider, cloudContextDb)
+      (bucketNameToMount, cloudProvider, cloudContextDb, machineType, hostIp)
     ) <> ({
       case (
             id,
@@ -134,7 +139,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
             numOfReplicas,
             autodelete,
             autopilot,
-            (bucketNameToMount, _, cloudContextDb)
+            (bucketNameToMount, _, cloudContextDb, machineType, hostIp)
           ) =>
         AppRecord(
           id,
@@ -175,7 +180,9 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
               ephemeralStorage <- autopilot._5
             } yield Autopilot(computeClass, cpu, memory, ephemeralStorage)
           else None,
-          bucketNameToMount
+          bucketNameToMount,
+          machineType,
+          hostIp
         )
     }, { r: AppRecord =>
       val autopilotComputeClass = r.autopilot.map(_.computeClass)
@@ -210,7 +217,12 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
           // combine these values to allow tuple creation; longer than 22 elements is not allowed
           (r.autodelete.autodeleteEnabled, r.autodelete.autodeleteThreshold),
           (r.autopilot.isDefined, autopilotComputeClass, autopilotCpu, autopilotMemory, autopilotEphemeralStorage),
-          (r.bucketNameToMount, Some(r.cloudContext.cloudProvider), Some(r.cloudContext.asCloudContextDb))
+          (r.bucketNameToMount,
+           Some(r.cloudContext.cloudProvider),
+           Some(r.cloudContext.asCloudContextDb),
+           r.machineType,
+           r.hostIp
+          )
         )
       )
     })
@@ -222,9 +234,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
                    labels: LabelMap,
                    namespace: NamespaceName,
                    disk: Option[PersistentDisk],
-                   errors: List[AppError],
-                   machineType: Option[MachineTypeName],
-                   hostIp: Option[IP]
+                   errors: List[AppError]
   ): App =
     App(
       app.id,
@@ -253,8 +263,8 @@ object appQuery extends TableQuery(new AppTable(_)) {
       app.autodelete,
       app.autopilot,
       app.bucketNameToMount,
-      machineType,
-      hostIp
+      app.machineType,
+      app.hostIp
     )
 
   def save(saveApp: SaveApp, traceId: Option[TraceId])(implicit ec: ExecutionContext): DBIO[App] = {
@@ -288,7 +298,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
 
       record = AppRecord(
         AppId(-1),
-        nodepoolId,
+        Some(nodepoolId),
         app.cloudContext,
         app.appType,
         app.appName,
@@ -310,13 +320,22 @@ object appQuery extends TableQuery(new AppTable(_)) {
         app.numOfReplicas,
         app.autodelete,
         app.autopilot,
-        app.bucketNameToMount
+        app.bucketNameToMount,
+        Some(machineType),
+        None
       )
       appId <- appQuery returning appQuery.map(_.id) += record
       _ <- labelQuery.saveAllForResource(appId.id, LabelResourceType.App, app.labels)
       services <- serviceQuery.saveAllForApp(appId, app.appResources.services)
     } yield app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services, ksaOpt))
   }
+
+  // Also writes the placeholder cluster row, which Leo versions that predate APP.hostIp read
+  def updateHostIp(id: AppId, hostIp: IP)(implicit ec: ExecutionContext): DBIO[Int] =
+    for {
+      n <- getByIdQuery(id).map(_.hostIp).update(Some(hostIp))
+      _ <- galaxyVmPlaceholderQuery.setVmIp(id, hostIp)
+    } yield n
 
   def updateStatus(id: AppId, status: AppStatus): DBIO[Int] =
     getByIdQuery(id)
@@ -612,19 +631,31 @@ object appQuery extends TableQuery(new AppTable(_)) {
     ]
   ): Seq[App] = {
     val map = records.toList.foldMap {
-      case (appRecord, machineType, hostIp, labelRecordOpt, serviceRecord, diskRecordOpt, diskLabelOpt, appErrorOpt) =>
+      case (record,
+            placeholderMachineType,
+            placeholderHostIp,
+            labelRecordOpt,
+            serviceRecord,
+            diskRecordOpt,
+            diskLabelOpt,
+            appErrorOpt
+          ) =>
+        // Apps created or installed by Leo versions that predate these APP columns only have them in the
+        // placeholder rows
+        val appRecord = record.copy(machineType = record.machineType.orElse(placeholderMachineType),
+                                    hostIp = record.hostIp.orElse(placeholderHostIp)
+        )
         val labelMap = labelRecordOpt.map(labelRecord => labelRecord.key -> Chain(labelRecord.value)).toMap
         val diskLabelMap = diskLabelOpt.map(labelRecord => labelRecord.key -> Chain(labelRecord.value)).toMap
         val diskMap = diskRecordOpt.fold[Map[PersistentDiskRecord, Map[String, Chain[String]]]](Map())(disk =>
           Map(disk -> diskLabelMap)
         )
         Map(
-          (appRecord, machineType, hostIp) -> (Chain.fromSeq(serviceRecord.toList), labelMap, diskMap, Chain
-            .fromSeq(appErrorOpt.toList))
+          appRecord -> (Chain.fromSeq(serviceRecord.toList), labelMap, diskMap, Chain.fromSeq(appErrorOpt.toList))
         )
     }
 
-    map.map { case ((appRec, machineType, hostIp), (services, labelMap, diskMap, errors)) =>
+    map.map { case (appRec, (services, labelMap, diskMap, errors)) =>
       unmarshalApp(
         appRec,
         services.map(serviceQuery.unmarshalService).toList.toSet.toList,
@@ -634,9 +665,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
         diskMap.map { case (disk, labels) =>
           persistentDiskQuery.unmarshalPersistentDisk(disk, labels.view.mapValues(_.toList.toSet.head).toMap)
         }.headOption,
-        errors.map(rec => appErrorQuery.unmarshallAppErrorRecord(rec)).toList.toSet.toList,
-        machineType,
-        hostIp
+        errors.map(rec => appErrorQuery.unmarshallAppErrorRecord(rec)).toList.toSet.toList
       )
     }.toSeq
   }

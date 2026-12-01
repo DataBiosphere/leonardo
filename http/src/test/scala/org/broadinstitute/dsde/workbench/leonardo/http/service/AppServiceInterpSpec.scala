@@ -889,6 +889,23 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
 
+  it should "return the placeholder machine type of an app whose APP.machineType is NULL" in isolatedDbTest {
+    val app = makeApp(1, cloudContextGcp)
+      .copy(machineType = Some(MachineTypeName("n2-standard-8")))
+      .saveWithoutAppVmColumns(None)
+
+    val getApp =
+      appServiceInterp
+        .getApp(userInfo, cloudContextGcp, app.appName)
+        .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
+    getApp.kubernetesRuntimeConfig.machineType shouldBe MachineTypeName("n2-standard-8")
+
+    val listApps = appServiceInterp
+      .listApp(userInfo, Some(cloudContextGcp), Map.empty)
+      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
+    listApps.map(_.kubernetesRuntimeConfig.machineType) shouldBe Vector(MachineTypeName("n2-standard-8"))
+  }
+
   it should "get app" in isolatedDbTest {
     val appName1 = AppName("app1")
     val appName2 = AppName("app2")

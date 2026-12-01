@@ -165,7 +165,7 @@ object galaxyVmPlaceholderQuery {
   /** Marks the app's rows as deleted. */
   def markDeleted(appId: AppId, now: Instant)(implicit ec: ExecutionContext): DBIO[Unit] =
     for {
-      nodepoolIds <- appQuery.filter(_.id === appId).map(_.nodepoolId).result
+      nodepoolIds <- appQuery.filter(_.id === appId).map(_.nodepoolId).result.map(_.flatten)
       clusterIds <- clusterIdsForApp(appId)
       _ <- nodepoolQuery
         .filter(_.id inSetBind nodepoolIds)

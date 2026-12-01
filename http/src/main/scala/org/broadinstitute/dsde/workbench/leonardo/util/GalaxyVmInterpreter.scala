@@ -538,7 +538,7 @@ class GalaxyVmInterpreter[F[_]](
       // — the two VPCs are not peered, so the internal IP is not routable from Leo's pod. The
       // leonardo-allow-https firewall rule (port 443, targeting VMs with the "leonardo" tag)
       // allows Leo to reach the VM on its external IP.
-      _ <- galaxyVmPlaceholderQuery.setVmIp(app.id, externalIp).transaction
+      _ <- appQuery.updateHostIp(app.id, externalIp).transaction
 
       _ <- logger.info(ctx.loggingCtx)(
         s"Polling Galaxy readiness for app ${app.appName.value} via proxy (backend: ${externalIp.asString}:443)"

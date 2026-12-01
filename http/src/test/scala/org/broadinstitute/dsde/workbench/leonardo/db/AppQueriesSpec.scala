@@ -8,6 +8,7 @@ import org.broadinstitute.dsde.workbench.leonardo.TestUtils._
 import org.broadinstitute.dsde.workbench.leonardo.http.dbioToIO
 import org.broadinstitute.dsde.workbench.model.WorkbenchEmail
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
+import org.broadinstitute.dsde.workbench.model.IP
 import org.scalatest.flatspec.AnyFlatSpecLike
 
 import java.time.Instant
@@ -98,13 +99,21 @@ class AppQueriesSpec extends AnyFlatSpecLike with TestComponent {
     listAppsWithoutDeleted.head shouldEqual app2
   }
 
-  it should "list apps whose placeholder rows are marked deleted" in isolatedDbTest {
-    val app = makeApp(1).copy(status = AppStatus.Error).save()
-    dbFutureValue(galaxyVmPlaceholderQuery.markDeleted(app.id, Instant.now()))
+  it should "list and get apps saved with and without placeholder rows" in isolatedDbTest {
+    val cloudContext1 = makeCloudContext(1)
+    val workspaceId = WorkspaceId(UUID.randomUUID())
+    val oldApp = makeApp(1, cloudContext1, workspaceId = workspaceId).saveOldStyle(Some(IP("5.6.7.8")))
+    val newApp = makeApp(2, cloudContext1, workspaceId = workspaceId).save()
 
-    dbFutureValue(appQuery.listFullApps(None)) shouldEqual List(app)
-    dbFutureValue(appQuery.getActiveFullAppByName(app.cloudContext, app.appName)) shouldEqual Some(app)
-    dbFutureValue(appQuery.getFullAppById(app.cloudContext, app.id)) shouldEqual Some(app)
+    dbFutureValue(appQuery.listFullApps(Some(cloudContext1))).sortBy(_.id.id) shouldEqual List(oldApp, newApp)
+    dbFutureValue(appQuery.listFullAppsByWorkspaceId(Some(workspaceId))).sortBy(_.id.id) shouldEqual List(oldApp,
+                                                                                                          newApp
+    )
+    List(oldApp, newApp).foreach { app =>
+      dbFutureValue(appQuery.getActiveFullAppByName(cloudContext1, app.appName)) shouldEqual Some(app)
+      dbFutureValue(appQuery.getFullAppById(cloudContext1, app.id)) shouldEqual Some(app)
+      dbFutureValue(appQuery.getActiveFullAppByWorkspaceIdAndAppName(workspaceId, app.appName)) shouldEqual Some(app)
+    }
   }
 
   "listFullAppsByWorkspaceId" should "list apps based on a workspaceId" in isolatedDbTest {
