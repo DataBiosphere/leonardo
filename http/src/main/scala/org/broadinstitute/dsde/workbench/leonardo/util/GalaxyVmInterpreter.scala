@@ -531,7 +531,7 @@ class GalaxyVmInterpreter[F[_]](
         s"Galaxy VM ${instanceName.value} has internal IP ${internalIp.asString} / external IP ${externalIp.asString}; storing external IP for proxy access"
       )
 
-      // Store the VM's external IP consumed by KubernetesDnsCache.
+      // Store the VM's external IP consumed by AppDnsCache.
       // The proxy connects via opportunistic TLS on port 443 (Galaxy VM's nginx serves HTTPS with
       // a self-signed cert generated at cloud-init time). We use the external IP because Leo's
       // GKE cluster is in Leo's GCP project while the Galaxy VM is in the user's workspace project

@@ -179,7 +179,7 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
       googlePublisher,
       googleIamDAO,
       dataprocService,
-      baselineDependencies.kubernetesDnsCache, // Assuming kubernetesDnsCache is provided as a parameter
+      baselineDependencies.appDnsCache, // Assuming appDnsCache is provided as a parameter
       openTelemetry, // Assuming openTelemetry is provided as a parameter
       googleOauth2DAO,
       googleDiskService,
@@ -206,7 +206,7 @@ class GcpDependencyBuilder extends CloudDependenciesBuilder {
       proxyConfig,
       baselineDependencies.jupyterDAO,
       baselineDependencies.runtimeDnsCache,
-      gcpDependencies.kubernetesDnsCache,
+      gcpDependencies.appDnsCache,
       baselineDependencies.authProvider,
       baselineDependencies.dateAccessedUpdaterQueue,
       gcpDependencies.googleOauth2DAO,
@@ -343,7 +343,7 @@ final case class GcpDependencies[F[_]](
   publisher: CloudPublisher[F],
   googleIamDAO: HttpGoogleIamDAO,
   googleDataproc: GoogleDataprocService[F],
-  kubernetesDnsCache: KubernetesDnsCache[F],
+  appDnsCache: AppDnsCache[F],
   openTelemetryMetrics: OpenTelemetryMetrics[F],
   googleOauth2DAO: GoogleOAuth2Service[F],
   googleDiskService: GoogleDiskService[F],

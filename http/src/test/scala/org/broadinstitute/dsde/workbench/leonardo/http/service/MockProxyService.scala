@@ -13,7 +13,7 @@ import org.broadinstitute.dsde.workbench.leonardo.dao.google.GoogleOAuth2Service
 import org.broadinstitute.dsde.workbench.leonardo.dao._
 import org.broadinstitute.dsde.workbench.leonardo.dao.sam.SamService
 import org.broadinstitute.dsde.workbench.leonardo.db.DbReference
-import org.broadinstitute.dsde.workbench.leonardo.dns.{KubernetesDnsCache, RuntimeDnsCache}
+import org.broadinstitute.dsde.workbench.leonardo.dns.{AppDnsCache, RuntimeDnsCache}
 import org.broadinstitute.dsde.workbench.leonardo.model._
 import org.broadinstitute.dsde.workbench.leonardo.monitor.UpdateDateAccessedMessage
 import org.broadinstitute.dsde.workbench.model.UserInfo
@@ -29,7 +29,7 @@ class MockProxyService(
   jupyterDAO: JupyterDAO[IO] = MockJupyterDAO,
   authProvider: LeoAuthProvider[IO],
   runtimeDnsCache: RuntimeDnsCache[IO],
-  kubernetesDnsCache: KubernetesDnsCache[IO],
+  appDnsCache: AppDnsCache[IO],
   googleTokenCache: Cache[IO, String, (UserInfo, Instant)],
   samResourceCache: Cache[IO, SamResourceCacheKey, (Option[String], Option[AppAccessScope])],
   googleOauth2Service: GoogleOAuth2Service[IO],
@@ -48,7 +48,7 @@ class MockProxyService(
       proxyConfig,
       jupyterDAO,
       runtimeDnsCache,
-      kubernetesDnsCache,
+      appDnsCache,
       authProvider,
       queue.getOrElse(Queue.bounded[IO, UpdateDateAccessedMessage](100).unsafeRunSync),
       googleOauth2Service,
