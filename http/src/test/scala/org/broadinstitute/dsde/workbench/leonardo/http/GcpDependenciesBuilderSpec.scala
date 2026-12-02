@@ -22,7 +22,7 @@ import org.broadinstitute.dsde.workbench.leonardo.dao._
 import org.broadinstitute.dsde.workbench.leonardo.dao.google.GoogleOAuth2Service
 import org.broadinstitute.dsde.workbench.leonardo.dao.sam.SamService
 import org.broadinstitute.dsde.workbench.leonardo.db.DbReference
-import org.broadinstitute.dsde.workbench.leonardo.dns.{KubernetesDnsCache, ProxyResolver, RuntimeDnsCache}
+import org.broadinstitute.dsde.workbench.leonardo.dns.{AppDnsCache, ProxyResolver, RuntimeDnsCache}
 import org.broadinstitute.dsde.workbench.leonardo.http.service._
 import org.broadinstitute.dsde.workbench.leonardo.monitor._
 import org.broadinstitute.dsde.workbench.leonardo.util._
@@ -129,7 +129,7 @@ class GcpDependenciesBuilderSpec
       mock[OpenIDConnectConfiguration],
       mock[AppDAO[IO]],
       mock[RuntimeServiceConfig],
-      mock[KubernetesDnsCache[IO]],
+      mock[AppDnsCache[IO]],
       mock[Cache[IO, Long, OperationFuture[Operation, Operation]]],
       mock[OpenTelemetryMetrics[IO]],
       mock[SamService[IO]]
@@ -161,7 +161,7 @@ class GcpDependenciesBuilderSpec
       mock[CloudPublisher[IO]],
       mock[HttpGoogleIamDAO],
       mock[GoogleDataprocService[IO]],
-      mock[KubernetesDnsCache[IO]],
+      mock[AppDnsCache[IO]],
       mock[OpenTelemetryMetrics[IO]],
       mock[GoogleOAuth2Service[IO]],
       mock[GoogleDiskService[IO]],

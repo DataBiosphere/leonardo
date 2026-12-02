@@ -524,7 +524,7 @@ object Config {
 
   val clusterToolMonitorConfig = config.as[ClusterToolConfig](path = "clusterToolMonitor")
   val runtimeDnsCacheConfig = config.as[CacheConfig]("runtimeDnsCache")
-  val kubernetesDnsCacheConfig = config.as[CacheConfig]("kubernetesDnsCache")
+  val appDnsCacheConfig = config.as[CacheConfig]("appDnsCache")
   val leoExecutionModeConfig = config.as[LeoExecutionModeConfig]("leonardoExecutionMode")
   val clusterBucketConfig = config.as[RuntimeBucketConfig]("clusterBucket")
 
