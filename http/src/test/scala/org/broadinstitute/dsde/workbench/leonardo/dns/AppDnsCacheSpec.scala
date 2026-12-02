@@ -15,21 +15,21 @@ import scalacache.caffeine.CaffeineCache
 
 import scala.concurrent.ExecutionContext.Implicits.global
 
-class KubernetesDnsCacheSpec extends AnyFlatSpecLike with TestComponent {
+class AppDnsCacheSpec extends AnyFlatSpecLike with TestComponent {
   // A new cache per test, so that results from earlier tests are not reused
-  private def makeCache: KubernetesDnsCache[IO] = {
+  private def makeCache: AppDnsCache[IO] = {
     val underlying =
-      Caffeine.newBuilder().maximumSize(100L).build[KubernetesDnsCacheKey, scalacache.Entry[HostStatus]]()
-    new KubernetesDnsCache[IO](proxyConfig,
-                               testDbRef,
-                               hostToIpMapping,
-                               CaffeineCache[IO, KubernetesDnsCacheKey, HostStatus](underlying)
+      Caffeine.newBuilder().maximumSize(100L).build[AppDnsCacheKey, scalacache.Entry[HostStatus]]()
+    new AppDnsCache[IO](proxyConfig,
+                        testDbRef,
+                        hostToIpMapping,
+                        CaffeineCache[IO, AppDnsCacheKey, HostStatus](underlying)
     )
   }
 
-  "KubernetesDnsCache" should "return the host IP of an app saved without placeholder rows" in isolatedDbTest {
+  "AppDnsCache" should "return the host IP of an app saved without placeholder rows" in isolatedDbTest {
     val app = makeApp(1, makeCloudContext(1)).save()
-    val key = KubernetesDnsCacheKey(app.cloudContext, app.appName)
+    val key = AppDnsCacheKey(app.cloudContext, app.appName)
 
     makeCache.getHostStatus(key).unsafeRunSync()(cats.effect.unsafe.IORuntime.global) shouldBe HostNotReady
 
@@ -54,7 +54,7 @@ class KubernetesDnsCacheSpec extends AnyFlatSpecLike with TestComponent {
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     makeCache
-      .getHostStatus(KubernetesDnsCacheKey(app.cloudContext, app.appName))
+      .getHostStatus(AppDnsCacheKey(app.cloudContext, app.appName))
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global) shouldBe HostNotFound
   }
 }
