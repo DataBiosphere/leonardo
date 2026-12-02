@@ -5,7 +5,7 @@ import cats.effect.Async
 import cats.syntax.all._
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
 import org.broadinstitute.dsde.workbench.leonardo.dao.HostStatus.HostReady
-import org.broadinstitute.dsde.workbench.leonardo.dns.KubernetesDnsCache
+import org.broadinstitute.dsde.workbench.leonardo.dns.AppDnsCache
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.http4s.client.Client
@@ -14,7 +14,7 @@ import org.typelevel.ci.CIString
 import org.typelevel.log4cats.StructuredLogger
 
 class HttpAppDAO[F[_]: Async](
-  kubernetesDnsCache: KubernetesDnsCache[F],
+  appDnsCache: AppDnsCache[F],
   client: Client[F],
   // Separate client with a trust-all TLS context for Galaxy VM readiness checks.
   // Galaxy VMs use opportunistic TLS with a self-signed cert.
@@ -27,7 +27,7 @@ class HttpAppDAO[F[_]: Async](
                        serviceName: ServiceName,
                        traceId: TraceId
   ): F[Boolean] =
-    Proxy.getAppTargetHost[F](kubernetesDnsCache, CloudContext.Gcp(googleProject), appName) flatMap {
+    Proxy.getAppTargetHost[F](appDnsCache, CloudContext.Gcp(googleProject), appName) flatMap {
       case HostReady(targetHost, _, _, _) =>
         val serviceUrl = serviceName match {
           case ServiceName("welder-service") =>

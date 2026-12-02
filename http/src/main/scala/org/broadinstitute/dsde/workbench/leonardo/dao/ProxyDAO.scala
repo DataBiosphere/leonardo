@@ -30,9 +30,9 @@ object Proxy {
     runtimeDnsCache
       .getHostStatus(RuntimeDnsCacheKey(cloudContext, runtimeName))
 
-  def getAppTargetHost[F[_]: Async](kubernetesDnsCache: KubernetesDnsCache[F],
+  def getAppTargetHost[F[_]: Async](appDnsCache: AppDnsCache[F],
                                     cloudContext: CloudContext,
                                     appName: AppName
   ): F[HostStatus] =
-    kubernetesDnsCache.getHostStatus(KubernetesDnsCacheKey(cloudContext, appName))
+    appDnsCache.getHostStatus(AppDnsCacheKey(cloudContext, appName))
 }

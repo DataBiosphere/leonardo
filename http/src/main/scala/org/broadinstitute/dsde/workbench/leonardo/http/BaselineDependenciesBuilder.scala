@@ -19,6 +19,7 @@ import org.broadinstitute.dsde.workbench.google2.{GooglePublisher, GoogleSubscri
 import org.broadinstitute.dsde.workbench.leonardo.AsyncTaskProcessor.Task
 import org.broadinstitute.dsde.workbench.leonardo.auth.{AuthCacheKey, CloudAuthTokenProvider, SamAuthProvider}
 import org.broadinstitute.dsde.workbench.leonardo.config.Config.{
+  appDnsCacheConfig,
   applicationConfig,
   asyncTaskProcessorConfig,
   autoFreezeConfig,
@@ -28,7 +29,6 @@ import org.broadinstitute.dsde.workbench.leonardo.config.Config.{
   gceConfig,
   httpSamDaoConfig,
   imageConfig,
-  kubernetesDnsCacheConfig,
   proxyConfig,
   publisherConfig,
   pubsubConfig,
@@ -128,15 +128,15 @@ class BaselineDependenciesBuilder {
         F.delay(CaffeineCache[F, RuntimeDnsCacheKey, HostStatus](underlyingRuntimeDnsCache))
       )(_.close)
       runtimeDnsCache = new RuntimeDnsCache(proxyConfig, dbRef, hostToIpMapping, runtimeDnsCaffeineCache)
-      underlyingKubernetesDnsCache = buildCache[KubernetesDnsCacheKey, scalacache.Entry[HostStatus]](
-        kubernetesDnsCacheConfig.cacheMaxSize,
-        kubernetesDnsCacheConfig.cacheExpiryTime
+      underlyingAppDnsCache = buildCache[AppDnsCacheKey, scalacache.Entry[HostStatus]](
+        appDnsCacheConfig.cacheMaxSize,
+        appDnsCacheConfig.cacheExpiryTime
       )
 
-      kubernetesDnsCaffineCache <- Resource.make(
-        F.delay(CaffeineCache[F, KubernetesDnsCacheKey, HostStatus](underlyingKubernetesDnsCache))
+      appDnsCaffeineCache <- Resource.make(
+        F.delay(CaffeineCache[F, AppDnsCacheKey, HostStatus](underlyingAppDnsCache))
       )(_.close)
-      kubernetesDnsCache = new KubernetesDnsCache(proxyConfig, dbRef, hostToIpMapping, kubernetesDnsCaffineCache)
+      appDnsCache = new AppDnsCache(proxyConfig, dbRef, hostToIpMapping, appDnsCaffeineCache)
 
       // Set up SSL context and http clients
       sslContext <- Resource.eval(SslContextReader.getSSLContext())
@@ -175,7 +175,7 @@ class BaselineDependenciesBuilder {
       )
       appDAO <- buildHttpClient(sslContext, proxyNetwork, Some("leo_app_client"), false).flatMap { appClient =>
         buildHttpClient(galaxySslContext, proxyNetwork, None, false)
-          .map(vmClient => new HttpAppDAO(kubernetesDnsCache, appClient, vmClient))
+          .map(vmClient => new HttpAppDAO(appDnsCache, appClient, vmClient))
       }
       dockerDao <- buildHttpClient(sslContext, proxyNetwork, None, true).map(client => HttpDockerDAO[F](client))
 
@@ -246,7 +246,7 @@ class BaselineDependenciesBuilder {
         CacheMetrics("runtimeDnsCache")
           .processWithUnderlyingCache(underlyingRuntimeDnsCache),
         CacheMetrics("kubernetesDnsCache")
-          .processWithUnderlyingCache(underlyingKubernetesDnsCache)
+          .processWithUnderlyingCache(underlyingAppDnsCache)
       )
 
       runtimeServiceConfig = RuntimeServiceConfig(
@@ -278,7 +278,7 @@ class BaselineDependenciesBuilder {
       oidcConfig,
       appDAO,
       runtimeServiceConfig,
-      kubernetesDnsCache,
+      appDnsCache,
       operationFutureCache,
       openTelemetry,
       samService
@@ -473,7 +473,7 @@ final case class BaselineDependencies[F[_]](
   openIDConnectConfiguration: OpenIDConnectConfiguration,
   appDAO: AppDAO[F],
   runtimeServicesConfig: RuntimeServiceConfig,
-  kubernetesDnsCache: KubernetesDnsCache[F],
+  appDnsCache: AppDnsCache[F],
   operationFutureCache: Cache[F, Long, OperationFuture[Operation, Operation]],
   openTelemetryMetrics: OpenTelemetryMetrics[F],
   samService: SamService[F]
