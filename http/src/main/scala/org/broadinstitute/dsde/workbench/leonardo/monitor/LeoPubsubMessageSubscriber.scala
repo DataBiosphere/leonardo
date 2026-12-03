@@ -997,15 +997,13 @@ class LeoPubsubMessageSubscriber[F[_]](
           }
       } yield ()
 
-      labels <- labelQuery.getAllForResource(msg.appId.id, LabelResourceType.app).transaction
-      isAoU = labels.get(AOU_UI_LABEL).contains("true")
       _ <- asyncTasks.offer(
         Task(
           ctx.traceId,
           task,
           Some(handleKubernetesError),
           ctx.now,
-          TaskMetricsTags("createApp", Some(resolveAppType(msg.appType)), Some(isAoU), CloudProvider.Gcp)
+          TaskMetricsTags("createApp", Some(resolveAppType(msg.appType)), None, CloudProvider.Gcp)
         )
       )
     } yield ()
