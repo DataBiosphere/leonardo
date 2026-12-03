@@ -935,7 +935,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
 
@@ -1008,7 +1007,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         msg2 = CreateAppMessage(
@@ -1021,7 +1019,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp2.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1063,7 +1060,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1271,7 +1267,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1333,7 +1328,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1393,7 +1387,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         // maxConcurrentTasks=1 ensures tasks run sequentially so the idempotency check fires for the 2nd task
@@ -1509,7 +1502,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
