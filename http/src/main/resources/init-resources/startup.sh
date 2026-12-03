@@ -122,6 +122,19 @@ function failScriptIfError() {
   fi
 }
 
+# Sets KEY=VALUE pairs in an env file and keeps its other keys: the compose files need every variable
+# that gce-init.sh wrote, and Compose v2 rejects empty values such as mem_limit.
+function setEnvVars() {
+  local envFile=$1
+  shift
+  local pair
+  for pair in "$@"; do
+    grep -v "^${pair%%=*}=" "${envFile}" > "${envFile}.tmp" || true
+    echo "${pair}" >> "${envFile}.tmp"
+    mv "${envFile}.tmp" "${envFile}"
+  done
+}
+
 function validateCert() {
   certFileDirectory=$1
   ## Only the master node has certs; worker nodes in multi-node Dataproc clusters do not.
@@ -246,17 +259,17 @@ if [[ "${CLOUD_SERVICE}" == 'GCE' ]]; then
         echo "Restarting Jupyter Container $GOOGLE_PROJECT / $CLUSTER_NAME..."
         # The user might have updated the runtime, which would change some environment variables like MEM_LIMIT and SHM_SIZE
 
-tee /var/variables.env << END
-JUPYTER_SERVER_NAME=${JUPYTER_SERVER_NAME}
-JUPYTER_DOCKER_IMAGE=${JUPYTER_DOCKER_IMAGE}
-NOTEBOOKS_DIR=${NOTEBOOKS_DIR}
-GOOGLE_PROJECT=${GOOGLE_PROJECT}
-RUNTIME_NAME=${RUNTIME_NAME}
-OWNER_EMAIL=${OWNER_EMAIL}
-PET_SA_EMAIL=${PET_SA_EMAIL}
-WELDER_ENABLED=${WELDER_ENABLED}
-SHM_SIZE=${SHM_SIZE}
-END
+        setEnvVars /var/variables.env \
+          "JUPYTER_SERVER_NAME=${JUPYTER_SERVER_NAME}" \
+          "JUPYTER_DOCKER_IMAGE=${JUPYTER_DOCKER_IMAGE}" \
+          "NOTEBOOKS_DIR=${NOTEBOOKS_DIR}" \
+          "GOOGLE_PROJECT=${GOOGLE_PROJECT}" \
+          "RUNTIME_NAME=${RUNTIME_NAME}" \
+          "OWNER_EMAIL=${OWNER_EMAIL}" \
+          "PET_SA_EMAIL=${PET_SA_EMAIL}" \
+          "WELDER_ENABLED=${WELDER_ENABLED}" \
+          "MEM_LIMIT=${MEM_LIMIT}" \
+          "SHM_SIZE=${SHM_SIZE}"
 
         # We do not want to recreate a new container, to make sure we preserve the changes that users made with the startup script
         # We only want to restart the existing container with the latest environment variables
@@ -281,18 +294,18 @@ END
         echo "Restarting Rstudio Container $GOOGLE_PROJECT / $CLUSTER_NAME..."
         # The user might have updated the runtime, which would change some environment variables like MEM_LIMIT and SHM_SIZE
 
-tee /var/variables.env << END
-WORK_DIRECTORY=${WORK_DIRECTORY}
-RSTUDIO_SERVER_NAME=${RSTUDIO_SERVER_NAME}
-RSTUDIO_DOCKER_IMAGE=${RSTUDIO_DOCKER_IMAGE}
-RSTUDIO_USER_HOME=${RSTUDIO_USER_HOME}
-GOOGLE_PROJECT=${GOOGLE_PROJECT}
-RUNTIME_NAME=${RUNTIME_NAME}
-OWNER_EMAIL=${OWNER_EMAIL}
-PET_SA_EMAIL=${PET_SA_EMAIL}
-WELDER_ENABLED=${WELDER_ENABLED}
-SHM_SIZE=${SHM_SIZE}
-END
+        setEnvVars /var/variables.env \
+          "WORK_DIRECTORY=${WORK_DIRECTORY}" \
+          "RSTUDIO_SERVER_NAME=${RSTUDIO_SERVER_NAME}" \
+          "RSTUDIO_DOCKER_IMAGE=${RSTUDIO_DOCKER_IMAGE}" \
+          "RSTUDIO_USER_HOME=${RSTUDIO_USER_HOME}" \
+          "GOOGLE_PROJECT=${GOOGLE_PROJECT}" \
+          "RUNTIME_NAME=${RUNTIME_NAME}" \
+          "OWNER_EMAIL=${OWNER_EMAIL}" \
+          "PET_SA_EMAIL=${PET_SA_EMAIL}" \
+          "WELDER_ENABLED=${WELDER_ENABLED}" \
+          "MEM_LIMIT=${MEM_LIMIT}" \
+          "SHM_SIZE=${SHM_SIZE}"
 
         # We do not want to recreate a new container, to make sure we preserve the changes that users made with the startup script
         # We only want to restart the existing container with the latest environment variables
