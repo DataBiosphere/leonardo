@@ -155,7 +155,6 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
                 )
 
               diskIdOpt = app.appResources.disk.flatMap(d => if (d.status == DiskStatus.Creating) Some(d.id) else None)
-              enableIntraNodeVisibility = app.labels.get(AOU_UI_LABEL).isDefined
               msg = CreateAppMessage(
                 googleProject,
                 app.id,
@@ -166,7 +165,6 @@ class MonitorAtBoot[F[_]](publisherQueue: Queue[F, LeoPubsubMessage],
                 app.appResources.namespace,
                 Some(AppMachineType(machineType.getMemoryMb / 1024, machineType.getGuestCpus)),
                 Some(appContext.traceId),
-                enableIntraNodeVisibility,
                 app.bucketNameToMount
               )
             } yield msg

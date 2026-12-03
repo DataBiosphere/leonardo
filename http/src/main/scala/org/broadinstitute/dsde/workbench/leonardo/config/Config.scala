@@ -589,7 +589,6 @@ object Config {
       config.as[ChartVersion]("chartVersion"),
       config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
       config.as[List[ServiceConfig]]("services"),
-      config.as[ServiceAccountName]("serviceAccountName"),
       config.as[Int]("minMemoryGb"),
       config.as[Int]("minNumOfCpus"),
       config.as[Boolean]("enabled")
@@ -607,8 +606,6 @@ object Config {
 
   implicit private val chartNameReader: ValueReader[ChartName] = stringValueReader.map(ChartName)
   implicit private val chartVersionReader: ValueReader[ChartVersion] = stringValueReader.map(ChartVersion)
-  implicit private val kubernetesServiceAccountReader: ValueReader[ServiceAccountName] =
-    stringValueReader.map(ServiceAccountName)
 
   implicit private val serviceReader: ValueReader[ServiceConfig] = ValueReader.relative { config =>
     ServiceConfig(

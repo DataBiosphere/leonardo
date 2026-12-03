@@ -14,7 +14,6 @@ import com.google.protobuf.Timestamp
 import fs2.Stream
 import org.broadinstitute.dsde.workbench.google.GoogleStorageDAO
 import org.broadinstitute.dsde.workbench.google.mock._
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceAccountName
 import org.broadinstitute.dsde.workbench.google2.mock._
 import org.broadinstitute.dsde.workbench.google2.{
   DiskName,
@@ -893,8 +892,7 @@ class LeoPubsubMessageSubscriberSpec
       .copy(appResources =
         makeApp1.appResources.copy(
           disk = Some(disk),
-          services = List(makeService(1), makeService(2)),
-          kubernetesServiceAccountName = Some(ServiceAccountName("gxy-ksa"))
+          services = List(makeService(1), makeService(2))
         )
       )
       .save()
@@ -910,9 +908,6 @@ class LeoPubsubMessageSubscriberSpec
     } yield {
       getApp.errors shouldBe List.empty
       getApp.status shouldBe AppStatus.Running
-      getApp.appResources.kubernetesServiceAccountName shouldBe Some(
-        ServiceAccountName("gxy-ksa")
-      )
       getApp.hostIp shouldBe Some(IP("1.2.3.4"))
       getDisk.status shouldBe DiskStatus.Ready
       // Galaxy VM path: GalaxyVmInterpreter.createAndPollApp calls updateLastUsedBy, so appRestore is
@@ -940,7 +935,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
 
@@ -963,8 +957,7 @@ class LeoPubsubMessageSubscriberSpec
       .copy(appResources =
         makeApp1.appResources.copy(
           disk = Some(disk1),
-          services = List(makeService(1), makeService(2)),
-          kubernetesServiceAccountName = Some(ServiceAccountName("gxy-ksa"))
+          services = List(makeService(1), makeService(2))
         )
       )
       .save()
@@ -973,8 +966,7 @@ class LeoPubsubMessageSubscriberSpec
       .copy(appResources =
         makeApp2.appResources.copy(
           disk = Some(disk2),
-          services = List(makeService(1), makeService(2)),
-          kubernetesServiceAccountName = Some(ServiceAccountName("gxy-ksa"))
+          services = List(makeService(1), makeService(2))
         )
       )
       .save()
@@ -991,15 +983,9 @@ class LeoPubsubMessageSubscriberSpec
     } yield {
       getApp1.errors shouldBe List()
       getApp1.status shouldBe AppStatus.Running
-      getApp1.appResources.kubernetesServiceAccountName shouldBe Some(
-        ServiceAccountName("gxy-ksa")
-      )
       getApp1.hostIp shouldBe Some(IP("1.2.3.4"))
       getApp2.errors shouldBe List()
       getApp2.status shouldBe AppStatus.Running
-      getApp2.appResources.kubernetesServiceAccountName shouldBe Some(
-        ServiceAccountName("gxy-ksa")
-      )
     }
 
     val queue = Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
@@ -1021,7 +1007,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         msg2 = CreateAppMessage(
@@ -1034,7 +1019,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp2.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1076,7 +1060,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1284,7 +1267,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1346,7 +1328,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)
@@ -1366,8 +1347,7 @@ class LeoPubsubMessageSubscriberSpec
       .copy(appResources =
         makeApp1.appResources.copy(
           disk = Some(disk),
-          services = List(makeService(1), makeService(2)),
-          kubernetesServiceAccountName = Some(ServiceAccountName("gxy-ksa"))
+          services = List(makeService(1), makeService(2))
         )
       )
       .save()
@@ -1382,9 +1362,6 @@ class LeoPubsubMessageSubscriberSpec
     } yield {
       getApp.errors shouldBe List()
       getApp.status shouldBe AppStatus.Running
-      getApp.appResources.kubernetesServiceAccountName shouldBe Some(
-        ServiceAccountName("gxy-ksa")
-      )
       getApp.hostIp shouldBe Some(IP("1.2.3.4"))
       getDisk.status shouldBe DiskStatus.Ready
     }
@@ -1410,7 +1387,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           Some(AppMachineType(5, 4)),
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         // maxConcurrentTasks=1 ensures tasks run sequentially so the idempotency check fires for the 2nd task
@@ -1526,7 +1502,6 @@ class LeoPubsubMessageSubscriberSpec
           savedApp1.appResources.namespace,
           None,
           Some(tr),
-          false,
           Some(GcsBucketName("fc-bucket"))
         )
         asyncTaskProcessor = AsyncTaskProcessor(AsyncTaskProcessor.Config(10, 10), queue)

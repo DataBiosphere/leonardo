@@ -1,7 +1,6 @@
 package org.broadinstitute.dsde.workbench.leonardo.config
 
-import org.broadinstitute.dsde.workbench.google2.{KubernetesSerializableName, MachineTypeName}
-import KubernetesSerializableName.ServiceAccountName
+import org.broadinstitute.dsde.workbench.google2.MachineTypeName
 import org.broadinstitute.dsde.workbench.leonardo.CustomImage.GceCustomImage
 import org.broadinstitute.dsde.workbench.leonardo._
 import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion}
@@ -11,7 +10,6 @@ final case class GalaxyAppConfig(releaseNameSuffix: ReleaseNameSuffix,
                                  chartVersion: ChartVersion,
                                  namespaceNameSuffix: NamespaceNameSuffix,
                                  services: List[ServiceConfig],
-                                 serviceAccountName: ServiceAccountName,
                                  minMemoryGb: Int,
                                  minNumOfCpus: Int,
                                  enabled: Boolean

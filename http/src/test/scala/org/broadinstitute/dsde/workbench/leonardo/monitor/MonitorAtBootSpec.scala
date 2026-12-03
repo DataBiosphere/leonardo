@@ -124,7 +124,6 @@ class MonitorAtBootSpec extends AnyFlatSpec with TestComponent with LeonardoTest
         savedApp.appResources.namespace,
         Some(defaultFakeAppMachineType),
         None,
-        false,
         None
       )
       (msg eqv Some(expected)) shouldBe true

@@ -1,10 +1,6 @@
 package org.broadinstitute.dsde.workbench.leonardo
 
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{
-  NamespaceName,
-  ServiceAccountName,
-  ServiceName
-}
+import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceName}
 import org.broadinstitute.dsde.workbench.google2.{MachineTypeName, RegionName}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
@@ -81,7 +77,6 @@ object AppTestData {
               chart: Chart = galaxyChart,
               releasePrefix: String = galaxyReleasePrefix,
               disk: Option[PersistentDisk] = None,
-              kubernetesServiceAccountName: Option[ServiceAccountName] = None,
               autodeleteEnabled: Boolean = false,
               autodeleteThreshold: Option[AutodeleteThreshold] = None
   ): App = {
@@ -108,8 +103,7 @@ object AppTestData {
       AppResources(
         namespace,
         disk,
-        List.empty,
-        kubernetesServiceAccountName
+        List.empty
       ),
       List.empty,
       customEnvironmentVariables,

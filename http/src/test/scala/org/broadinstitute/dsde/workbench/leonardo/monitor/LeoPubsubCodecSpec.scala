@@ -107,12 +107,51 @@ class LeoPubsubCodecSpec extends AnyFlatSpec with Matchers {
       NamespaceName("ns"),
       None,
       Some(traceId),
-      false,
       Some(GcsBucketName("bucketName"))
     )
 
     val res = decode[CreateAppMessage](originalMessage.asJson.printWith(Printer.noSpaces))
 
     res shouldBe Right(originalMessage)
+  }
+
+  it should "encode CreateAppMessage with enableIntraNodeVisibility" in {
+    val message = CreateAppMessage(
+      GoogleProject("project1"),
+      AppId(1),
+      AppName("app1"),
+      None,
+      Map.empty,
+      Galaxy,
+      NamespaceName("ns"),
+      None,
+      None,
+      None
+    )
+
+    message.asJson.hcursor.downField("enableIntraNodeVisibility").as[Boolean] shouldBe Right(false)
+  }
+
+  it should "decode CreateAppMessage without enableIntraNodeVisibility" in {
+    val traceId = TraceId(UUID.randomUUID().toString)
+    val json =
+      s"""{"messageType":"createApp","project":"project1","appId":1,"appName":"app1","createDisk":1,
+         |"customEnvironmentVariables":{},"appType":"GALAXY","namespaceName":"ns","machineType":null,
+         |"traceId":"${traceId.asString}","bucketNameToMount":"bucketName"}""".stripMargin
+
+    decode[CreateAppMessage](json) shouldBe Right(
+      CreateAppMessage(
+        GoogleProject("project1"),
+        AppId(1),
+        AppName("app1"),
+        Some(DiskId(1)),
+        Map.empty,
+        Galaxy,
+        NamespaceName("ns"),
+        None,
+        Some(traceId),
+        Some(GcsBucketName("bucketName"))
+      )
+    )
   }
 }
