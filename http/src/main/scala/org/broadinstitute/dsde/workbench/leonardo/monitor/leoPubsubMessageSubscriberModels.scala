@@ -240,7 +240,6 @@ object LeoPubsubMessage {
       AppMachineType
     ], // Currently only galaxy is using this info, but potentially other apps might take advantage of this info too
     traceId: Option[TraceId],
-    enableIntraNodeVisibility: Boolean,
     bucketNameToMount: Option[GcsBucketName]
   ) extends LeoPubsubMessage {
     val messageType: LeoPubsubMessageType = LeoPubsubMessageType.CreateApp
@@ -373,7 +372,7 @@ object LeoPubsubCodec {
   implicit val appIdDecoder: Decoder[AppId] = Decoder.decodeLong.map(AppId)
 
   implicit val createAppMessageDecoder: Decoder[CreateAppMessage] =
-    Decoder.forProduct11(
+    Decoder.forProduct10(
       "project",
       "appId",
       "appName",
@@ -383,7 +382,6 @@ object LeoPubsubCodec {
       "namespaceName",
       "machineType",
       "traceId",
-      "enableIntraNodeVisibility",
       "bucketNameToMount"
     )(CreateAppMessage.apply)
 
@@ -680,7 +678,8 @@ object LeoPubsubCodec {
        x.namespaceName,
        x.machineType,
        x.traceId,
-       x.enableIntraNodeVisibility,
+       // Older Leo versions still require this field when they decode the message.
+       false,
        x.bucketNameToMount
       )
     )

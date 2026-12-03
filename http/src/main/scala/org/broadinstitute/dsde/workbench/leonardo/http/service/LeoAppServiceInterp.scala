@@ -81,7 +81,6 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       )
       _ <- F.raiseWhen(!hasPermission)(ForbiddenError(userEmail))
 
-      enableIntraNodeVisibility = req.labels.get(AOU_UI_LABEL).exists(x => x == "true")
       appOpt <- appQuery.getActiveFullAppByName(CloudContext.Gcp(googleProject), appName).transaction
       _ <- appOpt.fold(F.unit)(c =>
         F.raiseError[Unit](AppAlreadyExistsException(cloudContext, appName, c.status, ctx.traceId))
@@ -178,7 +177,6 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
           app.appResources.namespace,
           Some(appMachineType),
           Some(ctx.traceId),
-          enableIntraNodeVisibility,
           req.bucketNameToMount
         )
         _ <- publisherQueue.offer(createAppMessage)
@@ -187,7 +185,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
         samService.deleteResource(userInfo.accessToken.token, samResourceId) >> metrics.incrementCounter(
           "frontLeoCreateAppFailure",
           1,
-          Map("isAoU" -> enableIntraNodeVisibility.toString)
+          Map("isAoU" -> req.labels.get(AOU_UI_LABEL).contains("true").toString)
         ) >> F.raiseError[Unit](t)
       }
     } yield ()
@@ -785,8 +783,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
         AppResources(
           namespaceName,
           diskOpt,
-          services,
-          Option(galaxyAppConfig.serviceAccountName)
+          services
         ),
         List.empty,
         customEnvironmentVariables,
