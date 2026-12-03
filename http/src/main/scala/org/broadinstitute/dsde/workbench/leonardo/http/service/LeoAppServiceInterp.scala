@@ -183,9 +183,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
       } yield ()
       _ <- notifySamAndCreate.handleErrorWith { t =>
         samService.deleteResource(userInfo.accessToken.token, samResourceId) >> metrics.incrementCounter(
-          "frontLeoCreateAppFailure",
-          1,
-          Map("isAoU" -> req.labels.get(AOU_UI_LABEL).contains("true").toString)
+          "frontLeoCreateAppFailure"
         ) >> F.raiseError[Unit](t)
       }
     } yield ()
