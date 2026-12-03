@@ -786,8 +786,7 @@ final class LeoAppServiceInterp[F[_]: Parallel](config: AppServiceConfig,
         AppResources(
           namespaceName,
           diskOpt,
-          services,
-          Option(galaxyAppConfig.serviceAccountName)
+          services
         ),
         List.empty,
         customEnvironmentVariables,

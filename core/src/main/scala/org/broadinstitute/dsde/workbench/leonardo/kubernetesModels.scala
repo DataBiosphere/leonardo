@@ -1,11 +1,7 @@
 package org.broadinstitute.dsde.workbench.leonardo
 
 import ca.mrvisser.sealerate
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{
-  NamespaceName,
-  ServiceAccountName,
-  ServiceName
-}
+import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceName}
 import org.broadinstitute.dsde.workbench.google2.{KubernetesName, MachineTypeName}
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.model.google.GcsBucketName
@@ -122,11 +118,7 @@ object AppType {
 final case class AppId(id: Long) extends AnyVal
 final case class AppName(value: String) extends AnyVal
 //These are async from the perspective of Front Leo saving the app record
-final case class AppResources(namespace: NamespaceName,
-                              disk: Option[PersistentDisk],
-                              services: List[KubernetesService],
-                              kubernetesServiceAccountName: Option[ServiceAccountName]
-)
+final case class AppResources(namespace: NamespaceName, disk: Option[PersistentDisk], services: List[KubernetesService])
 
 final case class ChartName(asString: String) extends AnyVal
 final case class ChartVersion(asString: String) extends AnyVal

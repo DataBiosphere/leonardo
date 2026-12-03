@@ -5,7 +5,7 @@ import akka.http.scaladsl.model.StatusCodes
 import cats.data.Chain
 import cats.syntax.all._
 import org.broadinstitute.dsde.workbench.google2.{MachineTypeName, ZoneName}
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceAccountName}
+import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.NamespaceName
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
 import org.broadinstitute.dsde.workbench.leonardo.db.DBIOInstances._
 import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.api._
@@ -36,7 +36,6 @@ final case class AppRecord(id: AppId,
                            release: Release,
                            samResourceId: AppSamResourceId,
                            googleServiceAccount: WorkbenchEmail,
-                           kubernetesServiceAccount: Option[ServiceAccountName],
                            auditInfo: AuditInfo,
                            namespaceName: NamespaceName,
                            diskId: Option[DiskId],
@@ -63,7 +62,6 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
   def release = column[Release]("release", O.Length(254))
   def samResourceId = column[AppSamResourceId]("samResourceId", O.Length(254))
   def googleServiceAccount = column[WorkbenchEmail]("googleServiceAccount", O.Length(254))
-  def kubernetesServiceAccount = column[Option[ServiceAccountName]]("kubernetesServiceAccount", O.Length(254))
   def creator = column[WorkbenchEmail]("creator", O.Length(254))
   def createdDate = column[Instant]("createdDate", O.SqlType("TIMESTAMP(6)"))
   def destroyedDate = column[Instant]("destroyedDate", O.SqlType("TIMESTAMP(6)"))
@@ -98,7 +96,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
       chart,
       release,
       samResourceId,
-      (googleServiceAccount, kubernetesServiceAccount),
+      googleServiceAccount,
       (creator, createdDate, destroyedDate, dateAccessed),
       namespaceName,
       diskId,
@@ -123,7 +121,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
             chart,
             release,
             samResourceId,
-            serviceAccounts,
+            googleServiceAccount,
             auditInfoRaw,
             namespaceName,
             diskId,
@@ -151,8 +149,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
           chart,
           release,
           samResourceId,
-          serviceAccounts._1,
-          serviceAccounts._2,
+          googleServiceAccount,
           AuditInfo(
             auditInfoRaw._1,
             auditInfoRaw._2,
@@ -194,7 +191,7 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
           r.chart,
           r.release,
           r.samResourceId,
-          (r.googleServiceAccount, r.kubernetesServiceAccount),
+          r.googleServiceAccount,
           (r.auditInfo.creator,
            r.auditInfo.createdDate,
            r.auditInfo.destroyedDate.getOrElse(dummyDate),
@@ -243,8 +240,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
       AppResources(
         namespace,
         disk,
-        services,
-        app.kubernetesServiceAccount
+        services
       ),
       errors,
       app.customEnvironmentVariables.getOrElse(Map.empty),
@@ -284,8 +280,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
 
       diskOpt = app.appResources.disk
 
-      ksaOpt = app.appResources.kubernetesServiceAccountName
-
       record = AppRecord(
         AppId(-1),
         nodepoolId,
@@ -299,7 +293,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
         app.release,
         app.samResourceId,
         app.googleServiceAccount,
-        ksaOpt,
         app.auditInfo,
         namespaceName,
         diskOpt.map(_.id),
@@ -315,7 +308,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
       appId <- appQuery returning appQuery.map(_.id) += record
       _ <- labelQuery.saveAllForResource(appId.id, LabelResourceType.App, app.labels)
       services <- serviceQuery.saveAllForApp(appId, app.appResources.services)
-    } yield app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services, ksaOpt))
+    } yield app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services))
   }
 
   def updateStatus(id: AppId, status: AppStatus): DBIO[Int] =
@@ -386,11 +379,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
         }
       }
     }
-
-  def updateKubernetesServiceAccount(id: AppId, ksa: ServiceAccountName): DBIO[Int] =
-    getByIdQuery(id)
-      .map(_.kubernetesServiceAccount)
-      .update(Option(ksa))
 
   def getAppType(appName: AppName): DBIO[Option[AppType]] =
     findActiveByNameQuery(appName).map(_.appType).result.headOption

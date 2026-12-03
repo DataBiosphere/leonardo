@@ -13,11 +13,7 @@ import org.broadinstitute.dsde.workbench.google2.{
   SubnetworkName,
   ZoneName
 }
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{
-  NamespaceName,
-  ServiceAccountName,
-  ServiceName
-}
+import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceName}
 import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.model.google.{parseGcsPath, GcsBucketName, GcsPath, GoogleProject}
@@ -200,8 +196,6 @@ private[leonardo] object LeoProfile extends MySQLProfile {
 
     implicit val namespaceNameColumnType: BaseColumnType[NamespaceName] =
       MappedColumnType.base[NamespaceName, String](_.value, NamespaceName.apply)
-    implicit val kubernetesServiceAccountColumnType: BaseColumnType[ServiceAccountName] =
-      MappedColumnType.base[ServiceAccountName, String](_.value, ServiceAccountName.apply)
 
     implicit val appIdColumnType: BaseColumnType[AppId] =
       MappedColumnType.base[AppId, Long](_.id, AppId.apply)
