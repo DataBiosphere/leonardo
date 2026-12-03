@@ -1167,8 +1167,6 @@ class LeoPubsubMessageSubscriber[F[_]](
           else F.unit
       } yield ()
 
-      labels <- labelQuery.getAllForResource(msg.appId.id, LabelResourceType.app).transaction
-      isAoU = labels.get(AOU_UI_LABEL).contains("true")
       _ <-
         if (sync) task
         else {
@@ -1179,7 +1177,7 @@ class LeoPubsubMessageSubscriber[F[_]](
               task,
               Some(handleKubernetesError),
               ctx.now,
-              TaskMetricsTags("deleteApp", Some(toolType), Some(isAoU), CloudProvider.Gcp)
+              TaskMetricsTags("deleteApp", Some(toolType), None, CloudProvider.Gcp)
             )
           )
         }
