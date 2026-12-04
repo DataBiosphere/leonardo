@@ -30,10 +30,10 @@ if [ -d '/mnt/disks/work/.jupyter' ] && [ "SHOULD_DELETE_JUPYTER_DIR" = "true" ]
 fi
 
 if [[ "${CLOUD_SERVICE}" == 'GCE' ]]; then
-  # COS images need to run docker-compose as a container by design
-  DOCKER_COMPOSE='docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker/compose:1.29.2'
+  # COS has no Compose plugin and mounts writable paths noexec, so Compose runs from the official Docker CLI image
+  DOCKER_COMPOSE='docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 compose'
 else
-  # Dataproc has docker-compose natively installed
+  # The Dataproc image installs the Compose binary as docker-compose
   DOCKER_COMPOSE='docker-compose'
 fi
 

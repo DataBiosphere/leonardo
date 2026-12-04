@@ -23,7 +23,9 @@ then
   CERT_DIRECTORY='/var/certs'
   GSUTIL_CMD='docker run --rm -v /var:/var us.gcr.io/cos-cloud/toolbox:v20260310 gsutil'
   GCLOUD_CMD='docker run --rm -v /var:/var us.gcr.io/cos-cloud/toolbox:v20260310 gcloud'
-  DOCKER_COMPOSE='docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker/compose:1.29.2'
+  # COS has no Compose plugin and mounts writable paths noexec, so Compose runs from the official Docker CLI image.
+  # The digest pins the bundled Compose version, because Docker rebuilds the tag with newer Compose releases.
+  DOCKER_COMPOSE='docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 compose'
   DOCKER_COMPOSE_FILES_DIRECTORY='/var/docker-compose-files'
 
 else
@@ -118,6 +120,19 @@ function failScriptIfError() {
   else
     retry 3 ${GSUTIL_CMD} -h "x-goog-meta-passed":"true" cp /var/start_output.txt ${START_USER_SCRIPT_OUTPUT_URI}
   fi
+}
+
+# Sets KEY=VALUE pairs in an env file and keeps its other keys: the compose files need every variable
+# that gce-init.sh wrote, and Compose v2 rejects empty values such as mem_limit.
+function setEnvVars() {
+  local envFile=$1
+  shift
+  local pair
+  for pair in "$@"; do
+    grep -v "^${pair%%=*}=" "${envFile}" > "${envFile}.tmp" || true
+    echo "${pair}" >> "${envFile}.tmp"
+    mv "${envFile}.tmp" "${envFile}"
+  done
 }
 
 function validateCert() {
@@ -226,8 +241,9 @@ WELDER_MEM_LIMIT=${WELDER_MEM_LIMIT}
 SHOULD_BACKGROUND_SYNC=${SHOULD_BACKGROUND_SYNC}
 END
 
-    ${DOCKER_COMPOSE} -f ${WELDER_DOCKER_COMPOSE} stop
-    ${DOCKER_COMPOSE} -f ${WELDER_DOCKER_COMPOSE} rm -f
+    # The containerized Compose does not see the exported variables, so every call reads them from the env file.
+    ${DOCKER_COMPOSE} --env-file=/var/welder-variables.env -f ${WELDER_DOCKER_COMPOSE} stop
+    ${DOCKER_COMPOSE} --env-file=/var/welder-variables.env -f ${WELDER_DOCKER_COMPOSE} rm -f
     ${DOCKER_COMPOSE} --env-file=/var/welder-variables.env -f ${WELDER_DOCKER_COMPOSE} up -d &> /var/start_output.txt || EXIT_CODE=$?
 fi
 
@@ -243,17 +259,17 @@ if [[ "${CLOUD_SERVICE}" == 'GCE' ]]; then
         echo "Restarting Jupyter Container $GOOGLE_PROJECT / $CLUSTER_NAME..."
         # The user might have updated the runtime, which would change some environment variables like MEM_LIMIT and SHM_SIZE
 
-tee /var/variables.env << END
-JUPYTER_SERVER_NAME=${JUPYTER_SERVER_NAME}
-JUPYTER_DOCKER_IMAGE=${JUPYTER_DOCKER_IMAGE}
-NOTEBOOKS_DIR=${NOTEBOOKS_DIR}
-GOOGLE_PROJECT=${GOOGLE_PROJECT}
-RUNTIME_NAME=${RUNTIME_NAME}
-OWNER_EMAIL=${OWNER_EMAIL}
-PET_SA_EMAIL=${PET_SA_EMAIL}
-WELDER_ENABLED=${WELDER_ENABLED}
-SHM_SIZE=${SHM_SIZE}
-END
+        setEnvVars /var/variables.env \
+          "JUPYTER_SERVER_NAME=${JUPYTER_SERVER_NAME}" \
+          "JUPYTER_DOCKER_IMAGE=${JUPYTER_DOCKER_IMAGE}" \
+          "NOTEBOOKS_DIR=${NOTEBOOKS_DIR}" \
+          "GOOGLE_PROJECT=${GOOGLE_PROJECT}" \
+          "RUNTIME_NAME=${RUNTIME_NAME}" \
+          "OWNER_EMAIL=${OWNER_EMAIL}" \
+          "PET_SA_EMAIL=${PET_SA_EMAIL}" \
+          "WELDER_ENABLED=${WELDER_ENABLED}" \
+          "MEM_LIMIT=${MEM_LIMIT}" \
+          "SHM_SIZE=${SHM_SIZE}"
 
         # We do not want to recreate a new container, to make sure we preserve the changes that users made with the startup script
         # We only want to restart the existing container with the latest environment variables
@@ -278,18 +294,18 @@ END
         echo "Restarting Rstudio Container $GOOGLE_PROJECT / $CLUSTER_NAME..."
         # The user might have updated the runtime, which would change some environment variables like MEM_LIMIT and SHM_SIZE
 
-tee /var/variables.env << END
-WORK_DIRECTORY=${WORK_DIRECTORY}
-RSTUDIO_SERVER_NAME=${RSTUDIO_SERVER_NAME}
-RSTUDIO_DOCKER_IMAGE=${RSTUDIO_DOCKER_IMAGE}
-RSTUDIO_USER_HOME=${RSTUDIO_USER_HOME}
-GOOGLE_PROJECT=${GOOGLE_PROJECT}
-RUNTIME_NAME=${RUNTIME_NAME}
-OWNER_EMAIL=${OWNER_EMAIL}
-PET_SA_EMAIL=${PET_SA_EMAIL}
-WELDER_ENABLED=${WELDER_ENABLED}
-SHM_SIZE=${SHM_SIZE}
-END
+        setEnvVars /var/variables.env \
+          "WORK_DIRECTORY=${WORK_DIRECTORY}" \
+          "RSTUDIO_SERVER_NAME=${RSTUDIO_SERVER_NAME}" \
+          "RSTUDIO_DOCKER_IMAGE=${RSTUDIO_DOCKER_IMAGE}" \
+          "RSTUDIO_USER_HOME=${RSTUDIO_USER_HOME}" \
+          "GOOGLE_PROJECT=${GOOGLE_PROJECT}" \
+          "RUNTIME_NAME=${RUNTIME_NAME}" \
+          "OWNER_EMAIL=${OWNER_EMAIL}" \
+          "PET_SA_EMAIL=${PET_SA_EMAIL}" \
+          "WELDER_ENABLED=${WELDER_ENABLED}" \
+          "MEM_LIMIT=${MEM_LIMIT}" \
+          "SHM_SIZE=${SHM_SIZE}"
 
         # We do not want to recreate a new container, to make sure we preserve the changes that users made with the startup script
         # We only want to restart the existing container with the latest environment variables
