@@ -2,9 +2,7 @@ package org.broadinstitute.dsde.workbench.leonardo
 
 import cats.effect.std.Semaphore
 import cats.effect.{Deferred, IO}
-import com.github.benmanes.caffeine.cache.Caffeine
 import fs2.Stream
-import org.broadinstitute.dsde.workbench.google2.GKEModels.KubernetesClusterId
 import org.broadinstitute.dsde.workbench.openTelemetry.{FakeOpenTelemetryMetricsInterpreter, OpenTelemetryMetrics}
 import org.http4s.{AuthScheme, Credentials}
 import org.scalatest.matchers.should.Matchers
@@ -13,9 +11,7 @@ import org.scalatest.{Assertion, Assertions}
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks
 import org.typelevel.log4cats.StructuredLogger
 import org.typelevel.log4cats.slf4j.Slf4jLogger
-import scalacache.caffeine.CaffeineCache
 
-import java.util.concurrent.TimeUnit
 import scala.concurrent.duration._
 
 trait LeonardoTestSuite extends Matchers {
@@ -26,17 +22,6 @@ trait LeonardoTestSuite extends Matchers {
   val dummyAuth = org.http4s.headers.Authorization(Credentials.Token(AuthScheme.Bearer, ""))
 
   val semaphore = Semaphore[IO](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  val underlyingCache =
-    Caffeine
-      .newBuilder()
-      .maximumSize(10)
-      .expireAfterWrite(60, TimeUnit.SECONDS)
-      .recordStats()
-      .build[KubernetesClusterId, scalacache.Entry[Semaphore[IO]]]()
-  val cache: CaffeineCache[IO, KubernetesClusterId, Semaphore[IO]] =
-    CaffeineCache[IO, KubernetesClusterId, Semaphore[IO]](underlyingCache)
-  val nodepoolLock = KeyLock[IO, KubernetesClusterId](cache)
-
   def withInfiniteStream(stream: Stream[IO, Unit], validations: IO[Assertion], maxRetry: Int = 120): IO[Assertion] = {
     val process = Stream.eval(Deferred[IO, Assertion]).flatMap { signalToStop =>
       val accumulator = Accumulator(maxRetry, None)

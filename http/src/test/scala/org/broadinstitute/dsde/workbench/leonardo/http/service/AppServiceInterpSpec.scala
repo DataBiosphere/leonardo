@@ -8,31 +8,23 @@ import cats.effect.std.Queue
 import cats.mtl.Ask
 import com.google.cloud.compute.v1.MachineType
 import fs2.Pipe
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceAccountName
-import org.broadinstitute.dsde.workbench.google2.mock.{FakeGoogleComputeService, FakeGoogleResourceService}
-import org.broadinstitute.dsde.workbench.google2.{DiskName, GoogleResourceService, MachineTypeName, ZoneName}
+import org.broadinstitute.dsde.workbench.google2.mock.FakeGoogleComputeService
+import org.broadinstitute.dsde.workbench.google2.{DiskName, MachineTypeName, ZoneName}
 import org.broadinstitute.dsde.workbench.leonardo.AppRestore.{GalaxyRestore, Other}
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
-import org.broadinstitute.dsde.workbench.leonardo.auth.AllowlistAuthProvider
-import org.broadinstitute.dsde.workbench.leonardo.config.Config.leoKubernetesConfig
-import org.broadinstitute.dsde.workbench.leonardo.config.{Config, CustomAppConfig, CustomApplicationAllowListConfig}
+import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao.sam.SamService
 import org.broadinstitute.dsde.workbench.leonardo.db._
 import org.broadinstitute.dsde.workbench.leonardo.model._
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubMessage.{CreateAppMessage, DeleteAppMessage}
-import org.broadinstitute.dsde.workbench.leonardo.monitor.{
-  ClusterNodepoolAction,
-  LeoPubsubMessage,
-  LeoPubsubMessageType
-}
+import org.broadinstitute.dsde.workbench.leonardo.monitor.{LeoPubsubMessage, LeoPubsubMessageType}
 import org.broadinstitute.dsde.workbench.leonardo.util.QueueFactory
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.model.{TraceId, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.util2.messaging.CloudPublisher
-import org.broadinstitute.dsp.{ChartName, ChartVersion}
-import org.http4s.Uri
+import org.broadinstitute.dsde.workbench.leonardo.ChartVersion
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{verify, when}
 import org.scalatest.Assertion
@@ -45,7 +37,6 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 trait AppServiceInterpSpec extends AnyFlatSpec with LeonardoTestSuite with TestComponent with MockitoSugar {
   val appServiceConfig = Config.appServiceConfig
-  val gkeCustomAppConfig = Config.gkeCustomAppConfig
 
   val appServiceInterp = makeInterp(QueueFactory.makePublisherQueue())
   val appServiceInterp2 = makeInterp(QueueFactory.makePublisherQueue(), authProvider = allowListAuthProvider2)
@@ -68,24 +59,15 @@ trait AppServiceInterpSpec extends AnyFlatSpec with LeonardoTestSuite with TestC
   // used when we care about queue state
   def makeInterp(queue: Queue[IO, LeoPubsubMessage],
                  authProvider: LeoAuthProvider[IO] = allowListAuthProvider,
-                 enableCustomAppCheckFlag: Boolean = true,
-                 enableSasApp: Boolean = true,
-                 googleResourceService: GoogleResourceService[IO] = FakeGoogleResourceService,
-                 customAppConfig: CustomAppConfig = gkeCustomAppConfig,
                  samService: SamService[IO] = MockSamService
-  ) = {
-    val appConfig = appServiceConfig.copy(enableCustomAppCheck = enableCustomAppCheckFlag, enableSasApp = enableSasApp)
-
+  ) =
     new LeoAppServiceInterp[IO](
-      appConfig,
+      appServiceConfig,
       authProvider,
       queue,
       Some(FakeGoogleComputeService),
-      Some(googleResourceService),
-      customAppConfig,
       samService
     )
-  }
 }
 
 class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with LeonardoTestSuite with TestComponent {
@@ -110,28 +92,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
         IO.pure(Some(MachineType.newBuilder().setName("notEnoughMemory").setMemoryMb(6 * 1024).setGuestCpus(2).build()))
     }
 
-    val highSecurityGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("security-group" -> "high")))
-    }
-
-    val anySecurityGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("security-group" -> "low")))
-    }
-
-    val noSecurityGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("unused-label" -> "unused-label-value")))
-    }
-
     val passAppService = new LeoAppServiceInterp[IO](
       appServiceConfig,
       allowListAuthProvider,
       QueueFactory.makePublisherQueue(),
       Some(passComputeService),
-      Some(FakeGoogleResourceService),
-      gkeCustomAppConfig,
       MockSamService
     )
     val notEnoughMemoryAppService = new LeoAppServiceInterp[IO](
@@ -139,8 +104,6 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       allowListAuthProvider,
       QueueFactory.makePublisherQueue(),
       Some(notEnoughMemoryComputeService),
-      Some(FakeGoogleResourceService),
-      gkeCustomAppConfig,
       MockSamService
     )
     val notEnoughCpuAppService = new LeoAppServiceInterp[IO](
@@ -148,8 +111,6 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       allowListAuthProvider,
       QueueFactory.makePublisherQueue(),
       Some(notEnoughCpuComputeService),
-      Some(FakeGoogleResourceService),
-      gkeCustomAppConfig,
       MockSamService
     )
 
@@ -162,60 +123,6 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       error1 shouldBe (Left(BadRequestException("Galaxy needs more memory configuration", Some(ctx.traceId))))
       error2 shouldBe (Left(BadRequestException("Galaxy needs more CPU configuration", Some(ctx.traceId))))
     }
-  }
-
-  it should "fail request if user is not in custom_app_users group" in {
-    val authProvider = new BaseMockAuthProvider {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(false)
-    }
-    val noLabelsGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(None)
-    }
-    val interp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(noLabelsGoogleResourceService),
-      gkeCustomAppConfig,
-      MockSamService
-    )
-
-    an[ForbiddenError] should be thrownBy {
-      interp
-        .createApp(
-          userInfo,
-          cloudContextGcp,
-          AppName("foo"),
-          createAppRequest.copy(appType = AppType.Custom,
-                                descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/finaldesc"))
-          )
-        )
-        .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    }
-  }
-
-  it should "not fail customApp request if group check is not enabled" in {
-    val authProvider = new BaseMockAuthProvider {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(false)
-    }
-    val interp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(false, false, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(FakeGoogleResourceService),
-      gkeCustomAppConfig,
-      MockSamService
-    )
-    val res = interp
-      .createApp(userInfo, cloudContextGcp, AppName("foo"), createAppRequest.copy(appType = AppType.Custom))
-      .attempt
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    res.swap.toOption.get.isInstanceOf[ForbiddenError] shouldBe false
   }
 
   it should "determine patch version bump correctly" in isolatedDbTest {
@@ -234,23 +141,14 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .createApp(userInfo, cloudContextGcp, appName, appReq)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    val clusters = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp))
+    val apps = dbFutureValue {
+      appQuery.listFullApps(Some(cloudContextGcp))
     }
-    clusters.length shouldEqual 1
-    clusters.flatMap(_.nodepools).length shouldEqual 1
-    val cluster = clusters.head
-    cluster.auditInfo.creator shouldEqual userInfo.userEmail
-
-    val nodepool = clusters.flatMap(_.nodepools).head
-    nodepool.machineType shouldEqual appReq.kubernetesRuntimeConfig.get.machineType
-    nodepool.numNodes shouldEqual appReq.kubernetesRuntimeConfig.get.numNodes
-    nodepool.autoscalingEnabled shouldEqual appReq.kubernetesRuntimeConfig.get.autoscalingEnabled
-    nodepool.auditInfo.creator shouldEqual userInfo.userEmail
-
-    clusters.flatMap(_.nodepools).flatMap(_.apps).length shouldEqual 1
-    val app = clusters.flatMap(_.nodepools).flatMap(_.apps).head
+    apps.length shouldEqual 1
+    val app = apps.head
     app.appName shouldEqual appName
+    app.cloudContext shouldEqual cloudContextGcp
+    app.machineType shouldEqual Some(appReq.kubernetesRuntimeConfig.get.machineType)
     app.chart shouldEqual galaxyChart
     app.auditInfo.creator shouldEqual userInfo.userEmail
     app.customEnvironmentVariables shouldEqual customEnvVars
@@ -290,125 +188,9 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .createApp(userInfo, cloudContextGcp, appName, appReq)
       .attempt
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    res.swap.toOption.get.getMessage shouldBe "Disk is not formatted yet. Only disks previously used by galaxy/cromwell/rstudio app can be re-used to create a new galaxy/cromwell/rstudio app"
+    res.swap.toOption.get.getMessage shouldBe "Disk is not formatted yet. Only disks previously used by a galaxy app can be re-used to create a new galaxy app"
     verify(mockSamService).createResource(any, any, any, any, any)(any)
     verify(mockSamService).deleteResource(any, any)(any)
-  }
-
-  it should "create an app in a user's existing nodepool" in isolatedDbTest {
-    val appName = AppName("app1")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customEnvVars = Map("WORKSPACE_NAME" -> "testWorkspace")
-    val appReq = createAppRequest.copy(diskConfig = Some(createDiskConfig), customEnvironmentVariables = customEnvVars)
-
-    appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
-    }
-    dbFutureValue(kubernetesClusterQuery.updateStatus(appResult.get.cluster.id, KubernetesClusterStatus.Running))
-
-    val appName2 = AppName("app2")
-    val createDiskConfig2 = PersistentDiskRequest(DiskName("disk2"), None, None, Map.empty)
-    val appReq2 =
-      createAppRequest.copy(diskConfig = Some(createDiskConfig2), customEnvironmentVariables = customEnvVars)
-    appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName2, appReq2)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    val clusters = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp))
-    }
-
-    clusters.flatMap(_.nodepools).length shouldBe 1
-    clusters.flatMap(_.nodepools).flatMap(_.apps).length shouldEqual 2
-
-    clusters.flatMap(_.nodepools).flatMap(_.apps).map(_.appName).sortBy(_.value) shouldBe List(appName, appName2)
-      .sortBy(_.value)
-    val app1 = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
-    }.get
-
-    val app2 = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName2)
-    }.get
-
-    app1.nodepool.id shouldBe app2.nodepool.id
-  }
-
-  it should "result in new nodepool creations when apps request distinct nodepool configurations" in isolatedDbTest {
-    val defaultNodepoolConfig = KubernetesRuntimeConfig(
-      NumNodes(1),
-      MachineTypeName("n1-standard-8"),
-      autoscalingEnabled = true
-    )
-    val nodepoolConfigWithMoreNodes = defaultNodepoolConfig.copy(numNodes = NumNodes(2))
-    val nodepoolConfigWithMoreCpuAndMem = defaultNodepoolConfig.copy(machineType = MachineTypeName("n1-highmem-32"))
-    val nodepoolConfigWithAutoscalingDisabled = defaultNodepoolConfig.copy(autoscalingEnabled = false)
-
-    val appName1 = AppName("app-default-config")
-    val appName2 = AppName("app-more-nodes")
-    val appName3 = AppName("app-more-cpu-mem")
-    val appName4 = AppName("app-autoscaling-disabled")
-
-    val diskConfig1 = PersistentDiskRequest(DiskName("disk1"), None, None, Map.empty)
-    val diskConfig2 = PersistentDiskRequest(DiskName("disk2"), None, None, Map.empty)
-    val diskConfig3 = PersistentDiskRequest(DiskName("disk3"), None, None, Map.empty)
-    val diskConfig4 = PersistentDiskRequest(DiskName("disk4"), None, None, Map.empty)
-
-    val customEnvVars = Map("WORKSPACE_NAME" -> "testWorkspace")
-
-    val defaultAppReq =
-      createAppRequest.copy(kubernetesRuntimeConfig = Some(defaultNodepoolConfig),
-                            diskConfig = Some(diskConfig1),
-                            customEnvironmentVariables = customEnvVars
-      )
-    val appReqWithMoreNodes =
-      defaultAppReq.copy(kubernetesRuntimeConfig = Some(nodepoolConfigWithMoreNodes), diskConfig = Some(diskConfig2))
-    val appReqWithMoreCpuAndMem = defaultAppReq.copy(kubernetesRuntimeConfig = Some(nodepoolConfigWithMoreCpuAndMem),
-                                                     diskConfig = Some(diskConfig3)
-    )
-    val appReqWithAutoscalingDisabled =
-      defaultAppReq.copy(kubernetesRuntimeConfig = Some(nodepoolConfigWithAutoscalingDisabled),
-                         diskConfig = Some(diskConfig4)
-      )
-
-    appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName1, defaultAppReq)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)
-    }
-    dbFutureValue(kubernetesClusterQuery.updateStatus(appResult.get.cluster.id, KubernetesClusterStatus.Running))
-
-    appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName2, appReqWithMoreNodes)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName3, appReqWithMoreCpuAndMem)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName4, appReqWithAutoscalingDisabled)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    val clusters = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp))
-    }
-
-    clusters.flatMap(_.nodepools).length shouldBe 4
-    clusters.flatMap(_.nodepools).flatMap(_.apps).length shouldEqual 4
-
-    val nodepoolId1 =
-      dbFutureValue(KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)).get.nodepool.id
-    val nodepoolId2 =
-      dbFutureValue(KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName2)).get.nodepool.id
-    val nodepoolId3 =
-      dbFutureValue(KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName3)).get.nodepool.id
-    val nodepoolId4 =
-      dbFutureValue(KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName4)).get.nodepool.id
-
-    Set(nodepoolId1, nodepoolId2, nodepoolId3, nodepoolId4).size shouldBe 4 // each app has a distinct nodepool
   }
 
   it should "queue the proper message when creating an app and a new disk" in isolatedDbTest {
@@ -426,27 +208,16 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val getApp = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }.get
-
-    val getMinimalCluster = dbFutureValue {
-      kubernetesClusterQuery.getMinimalClusterById(getApp.cluster.id)
-    }.get
-
-    val defaultNodepools = getMinimalCluster.nodepools.filter(_.isDefault)
-    defaultNodepools.length shouldBe 1
-    val defaultNodepool = defaultNodepools.head
 
     val message = publisherQueue.take.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     message.messageType shouldBe LeoPubsubMessageType.CreateApp
     val createAppMessage = message.asInstanceOf[CreateAppMessage]
-    createAppMessage.appId shouldBe getApp.app.id
+    createAppMessage.appId shouldBe getApp.id
     createAppMessage.project shouldBe project
-    createAppMessage.createDisk shouldBe getApp.app.appResources.disk.map(_.id)
+    createAppMessage.createDisk shouldBe getApp.appResources.disk.map(_.id)
     createAppMessage.customEnvironmentVariables shouldBe customEnvVars
-    createAppMessage.clusterNodepoolAction shouldBe Some(
-      ClusterNodepoolAction.CreateClusterAndNodepool(getMinimalCluster.id, defaultNodepool.id, getApp.nodepool.id)
-    )
   }
 
   it should "not able to create an app with an existing non-used disk" in isolatedDbTest {
@@ -466,14 +237,13 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .attempt
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    res.swap.toOption.get.getMessage shouldBe "Disk is not formatted yet. Only disks previously used by galaxy/cromwell/rstudio app can be re-used to create a new galaxy/cromwell/rstudio app"
+    res.swap.toOption.get.getMessage shouldBe "Disk is not formatted yet. Only disks previously used by a galaxy app can be re-used to create a new galaxy app"
   }
 
   it should "error creating an app with an existing used disk when WORKSPACE_NAME is not specified" in isolatedDbTest {
     val customEnvVariables = Map(WORKSPACE_NAME_KEY -> "fake_ws")
-    val cluster = makeKubeCluster(0).save()
-    val nodepool = makeNodepool(1, cluster.id).save()
-    val app = makeApp(1, nodepool.id, customEnvVariables).save()
+    val testCloudContext = makeCloudContext(0)
+    val app = makeApp(1, testCloudContext, customEnvVariables).save()
     val disk = makePersistentDisk(None,
                                   formattedBy = Some(FormattedBy.Galaxy),
                                   appRestore = Some(GalaxyRestore(PvcId("pv-id"), app.id))
@@ -499,9 +269,8 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
 
   it should "create an app with an existing used disk" in isolatedDbTest {
     val customEnvVariables = Map(WORKSPACE_NAME_KEY -> "fake_ws")
-    val cluster = makeKubeCluster(0).save()
-    val nodepool = makeNodepool(1, cluster.id).save()
-    val app = makeApp(1, nodepool.id, customEnvVariables).save()
+    val testCloudContext = makeCloudContext(0)
+    val app = makeApp(1, testCloudContext, customEnvVariables).save()
     val disk = makePersistentDisk(None,
                                   appRestore = Some(GalaxyRestore(PvcId("pv-id"), app.id)),
                                   formattedBy = Some(FormattedBy.Galaxy)
@@ -526,38 +295,30 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     message.asInstanceOf[CreateAppMessage].createDisk shouldBe None
 
     val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
-    appResult.flatMap(_.app.appResources.disk.map(_.name)) shouldEqual Some(disk.name)
-    appResult.map(_.app.appName) shouldEqual Some(appName)
+    appResult.flatMap(_.appResources.disk.map(_.name)) shouldEqual Some(disk.name)
+    appResult.map(_.appName) shouldEqual Some(appName)
   }
 
   it should "allow pet SA to create an app" in isolatedDbTest {
     val appName = AppName("app1")
     val createDiskConfig = Some(PersistentDiskRequest(diskName, None, None, Map.empty))
     val customEnvVars = Map("WORKSPACE_NAME" -> "testWorkspace")
-    val appReq = cromwellAppCreateRequest(createDiskConfig, customEnvVars)
+    val appReq = createAppRequest.copy(diskConfig = createDiskConfig, customEnvironmentVariables = customEnvVars)
 
     appServiceInterp
       .createApp(petUserInfo, cloudContextGcp, appName, appReq)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    val clusters = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp))
+    val apps = dbFutureValue {
+      appQuery.listFullApps(Some(cloudContextGcp))
     }
-    clusters.length shouldEqual 1
-    clusters.flatMap(_.nodepools).length shouldEqual 1
-    val cluster = clusters.head
-    cluster.auditInfo.creator shouldEqual userEmail
-
-    val nodepool = clusters.flatMap(_.nodepools).head
-    nodepool.auditInfo.creator shouldEqual userEmail
-
-    clusters.flatMap(_.nodepools).flatMap(_.apps).length shouldEqual 1
-    val app = clusters.flatMap(_.nodepools).flatMap(_.apps).head
+    apps.length shouldEqual 1
+    val app = apps.head
     app.appName shouldEqual appName
-    app.appType shouldEqual AppType.Cromwell
+    app.appType shouldEqual AppType.Galaxy
     app.auditInfo.creator shouldEqual userEmail
     app.customEnvironmentVariables shouldEqual customEnvVars
 
@@ -572,7 +333,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     val appName = AppName("app1")
     val createDiskConfig = Some(PersistentDiskRequest(diskName, None, None, Map.empty))
     val customEnvVars = Map("WORKSPACE_NAME" -> "testWorkspace")
-    val appReq = cromwellAppCreateRequest(createDiskConfig, customEnvVars)
+    val appReq = createAppRequest.copy(diskConfig = createDiskConfig, customEnvironmentVariables = customEnvVars)
 
     appServiceInterp
       .createApp(petUserInfo, cloudContextGcp, appName, appReq)
@@ -582,7 +343,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       appServiceInterp
         .getApp(petUserInfo, cloudContextGcp, appName)
         .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    getApp.appType shouldBe AppType.Cromwell
+    getApp.appType shouldBe AppType.Galaxy
     getApp.diskName shouldBe Some(diskName)
     getApp.auditInfo.creator shouldBe userEmail
     getApp.customEnvironmentVariables shouldBe customEnvVars
@@ -594,19 +355,18 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     val appName = AppName("app1")
     val createDiskConfig = Some(PersistentDiskRequest(diskName, None, None, Map.empty))
     val customEnvVars = Map("WORKSPACE_NAME" -> "testWorkspace")
-    val appReq = cromwellAppCreateRequest(createDiskConfig, customEnvVars)
+    val appReq = createAppRequest.copy(diskConfig = createDiskConfig, customEnvironmentVariables = customEnvVars)
 
     kubeServiceInterp
       .createApp(petUserInfo, cloudContextGcp, appName, appReq)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
-    // Set the app status and nodepool status to Running
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
+    // Set the app status to Running
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     // Call deleteApp
     kubeServiceInterp
@@ -615,18 +375,15 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
 
     // Verify that request using pet SA was successful and app is marked to be deleted
     val appResultPreDelete = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
-    appResultPreDelete.get.app.status shouldEqual AppStatus.Predeleting
+    appResultPreDelete.get.status shouldEqual AppStatus.Predeleting
 
     // Verify database state
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp), includeDeleted = true)
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(cloudContextGcp), includeDeleted = true)
     }
-    clusterPostDelete.length shouldEqual 1
-    val nodepool = clusterPostDelete.head.nodepools.head
-    nodepool.status shouldEqual NodepoolStatus.Running
-    nodepool.auditInfo.destroyedDate shouldBe None
+    appsPostDelete.length shouldEqual 1
 
     // throw away create message
     publisherQueue.take.unsafeRunSync()(cats.effect.unsafe.IORuntime.global) shouldBe a[CreateAppMessage]
@@ -668,30 +425,9 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     }
   }
 
-  it should "error creating Cromwell app with an existing disk if no restore info found" in isolatedDbTest {
-    val disk = makePersistentDisk(None, formattedBy = Some(FormattedBy.Cromwell))
-      .copy(cloudContext = cloudContextGcp)
-      .save()
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    val appName = AppName("app1")
-    val createDiskConfig = PersistentDiskRequest(disk.name, None, None, Map.empty)
-    val appReq = createAppRequest.copy(diskConfig = Some(createDiskConfig), appType = AppType.Cromwell)
-
-    val publisherQueue = QueueFactory.makePublisherQueue()
-    val kubeServiceInterp = makeInterp(publisherQueue)
-    val res = kubeServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .attempt
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-
-    res.swap.toOption.get.getMessage shouldBe s"Existing ${disk.id} found, but no restore info found in DB"
-  }
-
   it should "error creating Galaxy app with an existing disk that was formatted by Cromwell" in isolatedDbTest {
-    val cluster = makeKubeCluster(0).save()
-    val nodepool = makeNodepool(1, cluster.id).save()
-    val cromwellApp = makeApp(1, nodepool.id).save()
+    val testCloudContext = makeCloudContext(0)
+    val cromwellApp = makeApp(1, testCloudContext).save()
     val disk =
       makePersistentDisk(None, formattedBy = Some(FormattedBy.Cromwell), appRestore = Some(Other(cromwellApp.id)))
         .copy(cloudContext = cloudContextGcp)
@@ -712,22 +448,10 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     res.swap.toOption.get.getMessage shouldBe "Persistent disk Gcp/dsp-leo-test/disk is already formatted by CROMWELL"
   }
 
-  it should "error on creation of Cromwell app without a disk" in isolatedDbTest {
-    val appName = AppName("cromwell-app1")
-    val appReq = createAppRequest.copy(diskConfig = None, appType = AppType.Cromwell)
-
-    an[AppRequiresDiskException] should be thrownBy {
-      appServiceInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    }
-  }
-
   it should "error on creation if a disk is attached to another app" in isolatedDbTest {
     val customEnvVariables = Map(WORKSPACE_NAME_KEY -> "fake_ws")
-    val cluster = makeKubeCluster(0).save()
-    val nodepool = makeNodepool(1, cluster.id).save()
-    val app = makeApp(1, nodepool.id, customEnvVariables).save()
+    val testCloudContext = makeCloudContext(0)
+    val app = makeApp(1, testCloudContext, customEnvVariables).save()
     val disk = makePersistentDisk(None,
                                   formattedBy = Some(FormattedBy.Galaxy),
                                   appRestore = Some(GalaxyRestore(PvcId("pv-id"), app.id))
@@ -745,13 +469,12 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .createApp(userInfo, cloudContextGcp, appName1, appReq)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName1)
     }
-    appResult.flatMap(_.app.appResources.disk.map(_.name)) shouldEqual Some(disk.name)
-    appResult.map(_.app.appName) shouldEqual Some(appName1)
+    appResult.flatMap(_.appResources.disk.map(_.name)) shouldEqual Some(disk.name)
+    appResult.map(_.appName) shouldEqual Some(appName1)
 
     // we need to update status from creating because we don't allow creation of apps while cluster is creating
-    dbFutureValue(kubernetesClusterQuery.updateStatus(appResult.get.cluster.id, KubernetesClusterStatus.Running))
 
     a[DiskAlreadyAttachedException] should be thrownBy {
       appServiceInterp
@@ -800,30 +523,27 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
     // we can't delete while its creating, so set it to Running
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     val appResultPreDelete = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
-    appResultPreDelete.get.app.status shouldEqual AppStatus.Running
-    appResultPreDelete.get.app.auditInfo.destroyedDate shouldBe None
+    appResultPreDelete.get.status shouldEqual AppStatus.Running
+    appResultPreDelete.get.auditInfo.destroyedDate shouldBe None
 
     kubeServiceInterp
       .deleteApp(userInfo, cloudContextGcp, appName, false)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp), includeDeleted = true)
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(cloudContextGcp), includeDeleted = true)
     }
 
-    clusterPostDelete.length shouldEqual 1
-    val nodepool = clusterPostDelete.head.nodepools.head
-    nodepool.status shouldEqual NodepoolStatus.Running
-    val app = nodepool.apps.head
+    appsPostDelete.length shouldEqual 1
+    val app = appsPostDelete.head
     app.status shouldEqual AppStatus.Predeleting
 
     // throw away create message
@@ -842,8 +562,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       ("appType", "status"),
       (AppType.Galaxy, AppStatus.Running),
       (AppType.Galaxy, AppStatus.Error),
-      (AppType.Galaxy, AppStatus.Unspecified),
-      (AppType.Allowed, AppStatus.Running)
+      (AppType.Galaxy, AppStatus.Unspecified)
     )
 
     forAll(deletableCombos) { (appType, status) =>
@@ -858,10 +577,7 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       (AppType.Galaxy, AppStatus.Deleting),
       (AppType.Galaxy, AppStatus.Stopping),
       (AppType.Galaxy, AppStatus.Stopped),
-      (AppType.Allowed, AppStatus.Provisioning),
-      (AppType.Allowed, AppStatus.Stopping),
-      (AppType.Allowed, AppStatus.Stopped),
-      (AppType.Allowed, AppStatus.Starting)
+      (AppType.Galaxy, AppStatus.Provisioning)
     )
 
     forAll(nonDeletableCombos) { (appType, status) =>
@@ -876,17 +592,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       publisherQueue <- Queue.bounded[IO, LeoPubsubMessage](10)
       kubeServiceInterp = makeInterp(publisherQueue)
 
-      savedCluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      savedNodepool <- IO(makeNodepool(1, savedCluster.id).copy(status = NodepoolStatus.Running).save())
-      chart = Chart.fromString("/leonardo/sas-0.1.0")
-      savedApp <- IO(
-        makeApp(1, savedNodepool.id, appType = AppType.Allowed, chart = chart.get)
-          .copy(status = AppStatus.Running)
-          .save()
-      )
+      savedCluster <- IO(makeCloudContext(1))
+      savedApp <- IO(makeApp(1, savedCluster).copy(status = AppStatus.Running).save())
 
       _ <- appUsageQuery.recordStart(savedApp.id, Instant.now())
-      gcpContext = savedCluster.cloudContext match {
+      gcpContext = savedCluster match {
         case g @ CloudContext.Gcp(_) => g
         case _                       => fail("expected GCP context")
       }
@@ -911,12 +621,12 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreDelete = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
     // TODO: update this once create publishes pubsub message
-    appResultPreDelete.get.app.status shouldEqual AppStatus.Precreating
-    appResultPreDelete.get.app.auditInfo.destroyedDate shouldBe None
+    appResultPreDelete.get.status shouldEqual AppStatus.Precreating
+    appResultPreDelete.get.auditInfo.destroyedDate shouldBe None
 
     an[AppCannotBeDeletedException] should be thrownBy {
       appServiceInterp
@@ -935,11 +645,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreDelete = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
-    appResultPreDelete.get.app.status shouldEqual AppStatus.Precreating
-    appResultPreDelete.get.app.auditInfo.destroyedDate shouldBe None
+    appResultPreDelete.get.status shouldEqual AppStatus.Precreating
+    appResultPreDelete.get.auditInfo.destroyedDate shouldBe None
 
     an[ForbiddenError] should be thrownBy {
       appServiceInterp2
@@ -960,25 +670,22 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
 
-    // Set the app status to Error, nodepool status to Running, and the disk status to Deleted to
+    // Set the app status to Error and the disk status to Deleted to
     // simulate an error during app creation.
     // Note: if an app with a newly-created disk errors out, Leo will delete the disk along with the app.
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Error))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(persistentDiskQuery.delete(appResultPreStatusUpdate.get.app.appResources.disk.get.id, Instant.now))
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Error))
+    dbFutureValue(persistentDiskQuery.delete(appResultPreStatusUpdate.get.appResources.disk.get.id, Instant.now))
 
     val appResultPreDelete = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
-    appResultPreDelete.get.app.status shouldEqual AppStatus.Error
-    appResultPreDelete.get.app.auditInfo.destroyedDate shouldBe None
-    appResultPreDelete.get.nodepool.status shouldBe NodepoolStatus.Running
-    appResultPreDelete.get.nodepool.auditInfo.destroyedDate shouldBe None
-    appResultPreDelete.get.app.appResources.disk.get.status shouldBe DiskStatus.Deleted
-    appResultPreDelete.get.app.appResources.disk.get.auditInfo.destroyedDate shouldBe defined
+    appResultPreDelete.get.status shouldEqual AppStatus.Error
+    appResultPreDelete.get.auditInfo.destroyedDate shouldBe None
+    appResultPreDelete.get.appResources.disk.get.status shouldBe DiskStatus.Deleted
+    appResultPreDelete.get.appResources.disk.get.auditInfo.destroyedDate shouldBe defined
 
     // Call deleteApp
     kubeServiceInterp
@@ -986,14 +693,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     // Verify database state
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(cloudContextGcp), includeDeleted = true)
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(cloudContextGcp), includeDeleted = true)
     }
-    clusterPostDelete.length shouldEqual 1
-    val nodepool = clusterPostDelete.head.nodepools.head
-    nodepool.status shouldEqual NodepoolStatus.Running
-    nodepool.auditInfo.destroyedDate shouldBe None
-    val app = nodepool.apps.head
+    appsPostDelete.length shouldEqual 1
+    val app = appsPostDelete.head
     app.status shouldEqual AppStatus.Deleted
     app.auditInfo.destroyedDate shouldBe defined
     val disk = app.appResources.disk
@@ -1023,9 +727,8 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName1)
     }
-    dbFutureValue(kubernetesClusterQuery.updateStatus(appResult.get.cluster.id, KubernetesClusterStatus.Running))
 
     appServiceInterp
       .createApp(userInfo, cloudContextGcp, appName2, appReq2)
@@ -1097,9 +800,8 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName1)
     }
-    dbFutureValue(kubernetesClusterQuery.updateStatus(appResult.get.cluster.id, KubernetesClusterStatus.Running))
 
     a[ForbiddenError] should be thrownBy
       appServiceInterp
@@ -1125,20 +827,18 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val app1Result = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName1)
     }
-
-    dbFutureValue(kubernetesClusterQuery.updateStatus(app1Result.get.cluster.id, KubernetesClusterStatus.Running))
 
     appServiceInterp
       .createApp(userInfo, cloudContextGcp, appName2, appReq2)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val app2Result = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName2)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName2)
     }
-    app2Result.map(_.app.labels).get.toList should contain(label1)
-    app2Result.map(_.app.labels).get.toList should contain(label2)
+    app2Result.map(_.labels).get.toList should contain(label1)
+    app2Result.map(_.labels).get.toList should contain(label2)
 
     appServiceInterp
       .createApp(userInfo, cloudContext2Gcp, appName3, appReq1)
@@ -1163,24 +863,20 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
   it should "list apps belonging to different users" in isolatedDbTest {
     // Make apps belonging to different users than the calling user and with different access scopes
     val res = for {
-      savedCluster <- IO(makeKubeCluster(1).save())
-      savedNodepool1 <- IO(makeNodepool(1, savedCluster.id).save())
-      app1 = LeoLenses.appToCreator.set(WorkbenchEmail("a_different_user1@example.com"))(makeApp(1, savedNodepool1.id))
+      savedCluster <- IO(makeCloudContext(1))
+      app1 = LeoLenses.appToCreator.set(WorkbenchEmail("a_different_user1@example.com"))(makeApp(1, savedCluster))
       _ <- IO(app1.save())
 
-      savedNodepool2 <- IO(makeNodepool(2, savedCluster.id).save())
-      app2 = LeoLenses.appToCreator.set(WorkbenchEmail("a_different_user2@example.com"))(makeApp(2, savedNodepool2.id))
+      app2 = LeoLenses.appToCreator.set(WorkbenchEmail("a_different_user2@example.com"))(makeApp(2, savedCluster))
       _ <- IO(app2.save())
 
-      savedNodepool3 <- IO(makeNodepool(3, savedCluster.id).save())
       app3 = LeoLenses.appToCreator.set(WorkbenchEmail("a_different_user3@example.com"))(
-        makeApp(3, savedNodepool3.id, appAccessScope = AppAccessScope.WorkspaceShared)
+        makeApp(3, savedCluster, appAccessScope = AppAccessScope.WorkspaceShared)
       )
       _ <- IO(app3.save())
 
-      savedNodepool4 <- IO(makeNodepool(4, savedCluster.id).save())
       app4 = LeoLenses.appToCreator.set(WorkbenchEmail("a_different_user4@example.com"))(
-        makeApp(4, savedNodepool4.id, appAccessScope = AppAccessScope.UserPrivate)
+        makeApp(4, savedCluster, appAccessScope = AppAccessScope.UserPrivate)
       )
       _ <- IO(app4.save())
 
@@ -1208,9 +904,8 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName1)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName1)
     }
-    dbFutureValue(kubernetesClusterQuery.updateStatus(appResult.get.cluster.id, KubernetesClusterStatus.Running))
 
     appServiceInterp
       .createApp(userInfo, cloudContextGcp, appName2, appReq2)
@@ -1251,506 +946,40 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     }
   }
 
-  it should "stop an app" in isolatedDbTest {
-    val res = for {
-      publisherQueue <- Queue.bounded[IO, LeoPubsubMessage](10)
-      kubeServiceInterp = makeInterp(publisherQueue)
-
-      savedCluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      savedNodepool <- IO(makeNodepool(1, savedCluster.id).copy(status = NodepoolStatus.Running).save())
-      chart = Chart.fromString("/leonardo/sas-0.1.0")
-      savedApp <- IO(
-        makeApp(1, savedNodepool.id, appType = AppType.Allowed, chart = chart.get)
-          .copy(status = AppStatus.Running)
-          .save()
-      )
-
-      _ <- appUsageQuery.recordStart(savedApp.id, Instant.now())
-      gcpContext = savedCluster.cloudContext match {
-        case g @ CloudContext.Gcp(_) => g
-        case _                       => fail("expected GCP context")
-      }
-      _ <- kubeServiceInterp.stopApp(userInfo, gcpContext, savedApp.appName)
-      _ <- withLeoPublisher(publisherQueue) {
-        for {
-          dbAppOpt <- KubernetesServiceDbQueries
-            .getActiveFullAppByName(savedCluster.cloudContext, savedApp.appName)
-            .transaction
-          msg <- publisherQueue.tryTake
-          appUsage <- getAllAppUsage.transaction
-        } yield {
-          dbAppOpt.isDefined shouldBe true
-          dbAppOpt.get.app.status shouldBe AppStatus.Stopping
-          dbAppOpt.get.nodepool.status shouldBe NodepoolStatus.Running
-          dbAppOpt.get.nodepool.numNodes shouldBe NumNodes(2)
-          dbAppOpt.get.nodepool.autoscalingEnabled shouldBe true
-          dbAppOpt.get.cluster.status shouldBe KubernetesClusterStatus.Running
-
-          msg shouldBe None
-
-          appUsage.headOption.map(_.stopTime).isDefined shouldBe true
-        }
-      }
-    } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "start an app" in isolatedDbTest {
-    val res = for {
-      publisherQueue <- Queue.bounded[IO, LeoPubsubMessage](10)
-      kubeServiceInterp = makeInterp(publisherQueue)
-
-      savedCluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      savedNodepool <- IO(makeNodepool(1, savedCluster.id).copy(status = NodepoolStatus.Running).save())
-      savedApp <- IO(makeApp(1, savedNodepool.id, appType = AppType.Cromwell).copy(status = AppStatus.Stopped).save())
-
-      gcpContext = savedCluster.cloudContext match {
-        case g @ CloudContext.Gcp(_) => g
-        case _                       => fail("expected GCP context")
-      }
-      _ <- kubeServiceInterp.startApp(userInfo, gcpContext, savedApp.appName)
-      _ <- withLeoPublisher(publisherQueue) {
-        for {
-          dbAppOpt <- KubernetesServiceDbQueries
-            .getActiveFullAppByName(savedCluster.cloudContext, savedApp.appName)
-            .transaction
-          msg <- publisherQueue.tryTake
-        } yield {
-          dbAppOpt.isDefined shouldBe true
-          dbAppOpt.get.app.status shouldBe AppStatus.Starting
-          dbAppOpt.get.nodepool.status shouldBe NodepoolStatus.Running
-          dbAppOpt.get.nodepool.numNodes shouldBe NumNodes(2)
-          dbAppOpt.get.nodepool.autoscalingEnabled shouldBe true
-          dbAppOpt.get.cluster.status shouldBe KubernetesClusterStatus.Running
-
-          msg shouldBe None
-        }
-      }
-    } yield ()
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
   it should "reject stop and start for Galaxy apps" in isolatedDbTest {
     val res = for {
       publisherQueue <- Queue.bounded[IO, LeoPubsubMessage](10)
       kubeServiceInterp = makeInterp(publisherQueue)
 
-      savedCluster <- IO(makeKubeCluster(1).copy(status = KubernetesClusterStatus.Running).save())
-      savedNodepool <- IO(makeNodepool(1, savedCluster.id).copy(status = NodepoolStatus.Running).save())
+      savedCluster <- IO(makeCloudContext(1))
       runningApp <- IO(
-        makeApp(1, savedNodepool.id, appType = AppType.Galaxy).copy(status = AppStatus.Running).save()
+        makeApp(1, savedCluster, appType = AppType.Galaxy).copy(status = AppStatus.Running).save()
       )
       stoppedApp <- IO(
-        makeApp(2, savedNodepool.id, appType = AppType.Galaxy).copy(status = AppStatus.Stopped).save()
+        makeApp(2, savedCluster, appType = AppType.Galaxy).copy(status = AppStatus.Stopped).save()
       )
-      gcpContext = savedCluster.cloudContext match {
+      gcpContext = savedCluster match {
         case g @ CloudContext.Gcp(_) => g
         case _                       => fail("expected GCP context")
       }
 
       stopRes <- kubeServiceInterp.stopApp(userInfo, gcpContext, runningApp.appName).attempt
       startRes <- kubeServiceInterp.startApp(userInfo, gcpContext, stoppedApp.appName).attempt
-      runningAfter <- KubernetesServiceDbQueries.getActiveFullAppByName(gcpContext, runningApp.appName).transaction
-      stoppedAfter <- KubernetesServiceDbQueries.getActiveFullAppByName(gcpContext, stoppedApp.appName).transaction
+      runningAfter <- appQuery.getActiveFullAppByName(gcpContext, runningApp.appName).transaction
+      stoppedAfter <- appQuery.getActiveFullAppByName(gcpContext, stoppedApp.appName).transaction
       msg <- publisherQueue.tryTake
     } yield {
       stopRes.swap.toOption.get shouldBe a[AppStopStartNotSupportedException]
       startRes.swap.toOption.get shouldBe a[AppStopStartNotSupportedException]
-      runningAfter.map(_.app.status) shouldBe Some(AppStatus.Running)
-      stoppedAfter.map(_.app.status) shouldBe Some(AppStatus.Stopped)
+      runningAfter.map(_.status) shouldBe Some(AppStatus.Running)
+      stoppedAfter.map(_.status) shouldBe Some(AppStatus.Stopped)
       msg shouldBe None
     }
 
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
 
-  it should "throw a leo exception if AppType is custom and descriptorPath is undefined." in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List(), List())
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      allowListAuthProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(FakeGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = None
-    )
-
-    an[LeoException] should be thrownBy {
-      testInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    }
-  }
-
-  it should "reject create SAS app request if it's not from AoU UI and user is not in the sas_app_users group" in {
-    val appName = AppName("app1")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isSasAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(false)
-    }
-    val appReq =
-      createAppRequest.copy(
-        diskConfig = Some(createDiskConfig),
-        appType = AppType.Allowed,
-        allowedChartName = Some(AllowedChartName.Sas)
-      )
-
-    val appServiceInterp = makeInterp(QueueFactory.makePublisherQueue(), authProvider = authProvider)
-    val res = appServiceInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .attempt
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    res shouldBe (Left(
-      AuthenticationError(Some(userInfo.userEmail), "You need to obtain a license in order to create a SAS App")
-    ))
-  }
-
-  it should "reject create SAS app request if it's not for an AoU project" in {
-    val appName = AppName("app1")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val grs = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO.pure(Some(Map.from(List("security-group" -> "low"))))
-    }
-    val appServiceInterp = makeInterp(QueueFactory.makePublisherQueue(), googleResourceService = grs)
-    val appReq =
-      createAppRequest.copy(
-        diskConfig = Some(createDiskConfig),
-        appType = AppType.Allowed,
-        allowedChartName = Some(AllowedChartName.Sas),
-        labels = Map.from(List("all-of-us" -> "true"))
-      )
-
-    val res = for {
-      ctx <- appContext.ask[AppContext]
-      res <- appServiceInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .attempt
-    } yield res shouldBe (Left(ForbiddenError(userInfo.userEmail, Some(ctx.traceId))))
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "reject create SAS app request if SAS is disabled" in {
-    val appName = AppName("app1")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val grs = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO.pure(Some(Map.from(List("security-group" -> "low"))))
-    }
-    val appServiceInterp =
-      makeInterp(QueueFactory.makePublisherQueue(), googleResourceService = grs, enableSasApp = false)
-    val appReq =
-      createAppRequest.copy(
-        diskConfig = Some(createDiskConfig),
-        appType = AppType.Allowed,
-        allowedChartName = Some(AllowedChartName.Sas),
-        labels = Map.from(List("all-of-us" -> "true"))
-      )
-
-    val res = for {
-      ctx <- appContext.ask[AppContext]
-      res <- appServiceInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .attempt
-    } yield res shouldBe (Left(
-      AuthenticationError(Some(userInfo.userEmail), "SAS is not enabled. Please contact your administrator.")
-    ))
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "create SAS app successfully for AoU even if user is not in sas_app_users group" in isolatedDbTest {
-    val appName = AppName("app1")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val grs = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO.pure(Some(Map.from(List("security-group" -> "high"))))
-    }
-
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isSasAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(false)
-    }
-    val queue = QueueFactory.makePublisherQueue()
-    val appServiceInterp = makeInterp(queue, googleResourceService = grs, authProvider = authProvider)
-    val appReq =
-      createAppRequest.copy(
-        diskConfig = Some(createDiskConfig),
-        appType = AppType.Allowed,
-        allowedChartName = Some(AllowedChartName.Sas),
-        labels = Map.from(List("all-of-us" -> "true"))
-      )
-
-    val res = for {
-      ctx <- appContext.ask[AppContext]
-      res <- appServiceInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .attempt
-      msg <- queue.take
-    } yield msg.isInstanceOf[CreateAppMessage] shouldBe true
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "create a custom app with default security" in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List("https://www.myappdescriptor.com/finaldesc"), List())
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(true)
-    }
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(FakeGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/finaldesc"))
-    )
-
-    testInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "create a custom app with no security-group project labels" in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List(), List())
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(true)
-    }
-    val noSecurityGroupGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("not-security-group" -> "any-val")))
-    }
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(noSecurityGroupGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/defaultSec"))
-    )
-    testInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "create a custom app with high security" in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(true)
-    }
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List(), List("https://www.myappdescriptor.com/finaldesc"))
-    val highSecurityGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("security-group" -> "high")))
-    }
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(highSecurityGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/finaldesc"))
-    )
-
-    testInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "throw a ForbiddenError when trying to create a custom app with high security" in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List(), List())
-    val highSecurityGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("security-group" -> "high")))
-    }
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      allowListAuthProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(highSecurityGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/finaldesc"))
-    )
-
-    an[ForbiddenError] should be thrownBy {
-      testInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    }
-  }
-
-  it should "throw a ForbiddenError when trying to create a custom app with project labels but no security group label" in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List(), List())
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(false)
-    }
-    val noSecurityGroupGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("not-security-group" -> "any-val")))
-    }
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(noSecurityGroupGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/finaldesc"))
-    )
-
-    an[ForbiddenError] should be thrownBy {
-      testInterp
-        .createApp(userInfo, cloudContextGcp, appName, appReq)
-        .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-    }
-  }
-
-  it should "create a custom app with project labels but no security group label" in isolatedDbTest {
-    val appName = AppName("my_custom_app")
-    val createDiskConfig = PersistentDiskRequest(diskName, None, None, Map.empty)
-    val customApplicationAllowList =
-      CustomApplicationAllowListConfig(List(), List())
-    val authProvider = new AllowlistAuthProvider(allowlistAuthConfig) {
-      override def isCustomAppAllowed(userEmail: WorkbenchEmail)(implicit ev: Ask[IO, TraceId]): IO[Boolean] =
-        IO.pure(true)
-    }
-    val noSecurityGroupGoogleResourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO(Some(Map("not-security-group" -> "any-val")))
-    }
-    val testInterp = new LeoAppServiceInterp[IO](
-      AppServiceConfig(enableCustomAppCheck = true, enableSasApp = true, leoKubernetesConfig),
-      authProvider,
-      QueueFactory.makePublisherQueue(),
-      Some(FakeGoogleComputeService),
-      Some(noSecurityGroupGoogleResourceService),
-      CustomAppConfig(
-        ChartName(""),
-        ChartVersion(""),
-        ReleaseNameSuffix(""),
-        NamespaceNameSuffix(""),
-        ServiceAccountName(""),
-        customApplicationAllowList,
-        true
-      ),
-      MockSamService
-    )
-    val appReq = createAppRequest.copy(
-      diskConfig = Some(createDiskConfig),
-      appType = AppType.Custom,
-      descriptorPath = Some(Uri.unsafeFromString("https://www.myappdescriptor.com/finaldesc"))
-    )
-    testInterp
-      .createApp(userInfo, cloudContextGcp, appName, appReq)
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "V1 GCP - deleteAppRecords delete an app, nodepool and cluster in DB and records AppUsage stopTime" in isolatedDbTest {
+  it should "V1 GCP - deleteAppRecords delete an app in DB and records AppUsage stopTime" in isolatedDbTest {
 
     val publisherQueue = QueueFactory.makePublisherQueue()
     val kubeServiceInterp = makeInterp(publisherQueue)
@@ -1759,28 +988,20 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     val diskConfig = PersistentDiskRequest(DiskName("disk1"), None, None, Map.empty)
 
     val appReq =
-      createAppRequest.copy(kubernetesRuntimeConfig = None,
-                            appType = AppType.Allowed,
-                            allowedChartName = Some(AllowedChartName.Sas),
-                            diskConfig = Some(diskConfig)
-      )
+      createAppRequest.copy(diskConfig = Some(diskConfig))
 
     kubeServiceInterp
       .createApp(userInfo, CloudContext.Gcp(project), appName, appReq)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName)
     }
-    // Set the cluster, app, and nodepool to running and start tracking the usage
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(
-      kubernetesClusterQuery.updateStatus(appResultPreStatusUpdate.get.cluster.id, KubernetesClusterStatus.Running)
-    )
+    // Set the app to running and start tracking the usage
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     val res = for {
-      appUsageId <- appUsageQuery.recordStart(appResultPreStatusUpdate.get.app.id, Instant.now())
+      appUsageId <- appUsageQuery.recordStart(appResultPreStatusUpdate.get.id, Instant.now())
     } yield ()
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
@@ -1791,15 +1012,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
     val appUsage = dbFutureValue(getAllAppUsage)
     appUsage.headOption.map(_.stopTime).isDefined shouldBe true
 
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(CloudContext.Gcp(project)), includeDeleted = true)
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(CloudContext.Gcp(project)), includeDeleted = true)
     }
 
-    clusterPostDelete.length shouldEqual 1
-    clusterPostDelete.map(_.status) shouldEqual List(KubernetesClusterStatus.Deleted)
-    val nodepools = clusterPostDelete.flatMap(_.nodepools)
-    val apps = clusterPostDelete.flatMap(_.nodepools).flatMap(_.apps)
-    nodepools.map(_.status) shouldEqual List(NodepoolStatus.Deleted)
+    val apps = appsPostDelete
     apps.map(_.status) shouldEqual List(AppStatus.Deleted)
 
     // throw away create messages
@@ -1846,14 +1063,10 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName)
     }
     // we can't delete/create another while its creating, so set it to Running
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(
-      kubernetesClusterQuery.updateStatus(appResultPreStatusUpdate.get.cluster.id, KubernetesClusterStatus.Running)
-    )
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     kubeServiceInterp
       .createApp(userInfo, CloudContext.Gcp(project), appName2, appReq2)
@@ -1863,15 +1076,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .deleteAllAppsRecords(userInfo, CloudContext.Gcp(project))
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(CloudContext.Gcp(project)), includeDeleted = true)
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(CloudContext.Gcp(project)), includeDeleted = true)
     }
 
-    clusterPostDelete.length shouldEqual 1
-    clusterPostDelete.map(_.status) shouldEqual List(KubernetesClusterStatus.Deleted)
-    val nodepools = clusterPostDelete.flatMap(_.nodepools)
-    val apps = clusterPostDelete.flatMap(_.nodepools).flatMap(_.apps)
-    nodepools.map(_.status) shouldEqual List(NodepoolStatus.Deleted)
+    val apps = appsPostDelete
     apps.map(_.status) shouldEqual List(AppStatus.Deleted, AppStatus.Deleted)
 
     // throw away create messages
@@ -1897,14 +1106,10 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResult = dbFutureValue {
-      KubernetesServiceDbQueries.getFullAppByName(CloudContext.Gcp(project), appName)
+      appQuery.getFullAppByName(CloudContext.Gcp(project), appName)
     }.get
     // we can't delete/create another while its creating, so set it to Running
-    dbFutureValue(appQuery.updateStatus(appResult.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResult.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(
-      kubernetesClusterQuery.updateStatus(appResult.cluster.id, KubernetesClusterStatus.Running)
-    )
+    dbFutureValue(appQuery.updateStatus(appResult.id, AppStatus.Running))
 
     val publisherQueue = QueueFactory.makePublisherQueue()
     val mockSamService = mock[SamService[IO]]
@@ -1924,8 +1129,6 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       mockAuthProvider,
       publisherQueue,
       Some(FakeGoogleComputeService),
-      Some(FakeGoogleResourceService),
-      gkeCustomAppConfig,
       mockSamService
     )
 
@@ -1980,8 +1183,6 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       mockAuthProvider,
       publisherQueue,
       Some(FakeGoogleComputeService),
-      Some(FakeGoogleResourceService),
-      gkeCustomAppConfig,
       mockSamService
     )
 
@@ -2009,53 +1210,42 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName)
     }
     // we can't delete/create another while its creating, so set it to Running
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(
-      kubernetesClusterQuery.updateStatus(appResultPreStatusUpdate.get.cluster.id, KubernetesClusterStatus.Running)
-    )
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Running))
 
     kubeServiceInterp
       .createApp(userInfo, CloudContext.Gcp(project), appName2, appReq2)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate2 = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName2)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName2)
     }
 
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate2.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate2.get.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(
-      kubernetesClusterQuery.updateStatus(appResultPreStatusUpdate2.get.cluster.id, KubernetesClusterStatus.Running)
-    )
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate2.get.id, AppStatus.Running))
 
     val appResultPreDelete = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName)
     }
-    appResultPreDelete.get.app.status shouldEqual AppStatus.Running
-    appResultPreDelete.get.app.auditInfo.destroyedDate shouldBe None
+    appResultPreDelete.get.status shouldEqual AppStatus.Running
+    appResultPreDelete.get.auditInfo.destroyedDate shouldBe None
 
     val appResultPreDelete2 = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName2)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName2)
     }
-    appResultPreDelete2.get.app.status shouldEqual AppStatus.Running
-    appResultPreDelete2.get.app.auditInfo.destroyedDate shouldBe None
+    appResultPreDelete2.get.status shouldEqual AppStatus.Running
+    appResultPreDelete2.get.auditInfo.destroyedDate shouldBe None
 
     val attachedDisksNames = kubeServiceInterp
       .deleteAllApps(userInfo, CloudContext.Gcp(project), false)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     attachedDisksNames.length shouldEqual 2
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(CloudContext.Gcp(project)), includeDeleted = true)
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(CloudContext.Gcp(project)), includeDeleted = true)
     }
 
-    clusterPostDelete.length shouldEqual 1
-    val nodepools = clusterPostDelete.flatMap(_.nodepools)
-    val apps = clusterPostDelete.flatMap(_.nodepools).flatMap(_.apps)
-    nodepools.map(_.status) shouldEqual List(NodepoolStatus.Running)
+    val apps = appsPostDelete
     apps.map(_.status) shouldEqual List(AppStatus.Predeleting, AppStatus.Predeleting)
 
     // throw away create messages
@@ -2088,32 +1278,26 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
       .createApp(userInfo, CloudContext.Gcp(project), appName, appReq)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     val app1ResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(cloudContextGcp, appName)
+      appQuery.getActiveFullAppByName(cloudContextGcp, appName)
     }
     // we can't delete/create another while its creating, so set it to Running
-    dbFutureValue(nodepoolQuery.updateStatus(app1ResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
-    dbFutureValue(
-      kubernetesClusterQuery.updateStatus(app1ResultPreStatusUpdate.get.cluster.id, KubernetesClusterStatus.Running)
-    )
 
     kubeServiceInterp
       .createApp(userInfo, CloudContext.Gcp(project), appName2, appReq2)
       .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
 
     val appResultPreStatusUpdate = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName)
     }
     val appResultPreStatusUpdate2 = dbFutureValue {
-      KubernetesServiceDbQueries.getActiveFullAppByName(CloudContext.Gcp(project), appName2)
+      appQuery.getActiveFullAppByName(CloudContext.Gcp(project), appName2)
     }
 
     // set appName to a non-deletable status
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.app.id, AppStatus.Provisioning))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate.get.nodepool.id, NodepoolStatus.Running))
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate.get.id, AppStatus.Provisioning))
 
     // set appName2 to a deletable status
-    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate2.get.app.id, AppStatus.Running))
-    dbFutureValue(nodepoolQuery.updateStatus(appResultPreStatusUpdate2.get.nodepool.id, NodepoolStatus.Running))
+    dbFutureValue(appQuery.updateStatus(appResultPreStatusUpdate2.get.id, AppStatus.Running))
 
     val thrown = the[DeleteAllAppsV1CannotBePerformed] thrownBy {
       kubeServiceInterp
@@ -2121,14 +1305,11 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
         .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     }
 
-    val clusterPostDelete = dbFutureValue {
-      KubernetesServiceDbQueries.listFullApps(Some(CloudContext.Gcp(project)))
+    val appsPostDelete = dbFutureValue {
+      appQuery.listFullApps(Some(CloudContext.Gcp(project)))
     }
 
-    clusterPostDelete.length shouldEqual 1
-    val nodepools = clusterPostDelete.flatMap(_.nodepools)
-    val apps = clusterPostDelete.flatMap(_.nodepools).flatMap(_.apps)
-    nodepools.map(_.status) shouldEqual List(NodepoolStatus.Running)
+    val apps = appsPostDelete
     apps.map(_.status).toSet shouldEqual Set(AppStatus.Running, AppStatus.Provisioning)
 
     // throw away create messages
@@ -2137,61 +1318,6 @@ class AppServiceInterpTest extends AnyFlatSpec with AppServiceInterpSpec with Le
 
     val messages = publisherQueue.tryTakeN(Some(2)).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
     messages shouldBe List.empty
-  }
-
-  "checkIfAppCreationIsAllowed" should "enable IntraNodeVisibility if customApp check is disabled" in {
-    val interp = makeInterp(QueueFactory.makePublisherQueue(), enableCustomAppCheckFlag = false)
-    val res =
-      interp.checkIfAppCreationIsAllowed(userEmail, project, Uri.unsafeFromString("https://dummy"))
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global) shouldBe ()
-  }
-
-  it should "should fail if app is not in allowed list for non high security projects" in {
-    val resourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO.pure(Some(Map(SECURITY_GROUP -> "other")))
-    }
-    val userEmail = WorkbenchEmail("allowlist")
-    val interp = makeInterp(
-      QueueFactory.makePublisherQueue(),
-      enableCustomAppCheckFlag = true,
-      googleResourceService = resourceService,
-      customAppConfig = gkeCustomAppConfig.copy(customApplicationAllowList =
-        CustomApplicationAllowListConfig(List(), List("https://dummy"))
-      )
-    )
-    val res =
-      interp.checkIfAppCreationIsAllowed(userEmail, project, Uri.unsafeFromString("https://dummy"))
-    res.attempt
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-      .swap
-      .toOption
-      .get
-      .isInstanceOf[ForbiddenError] shouldBe true
-  }
-
-  it should "should fail if app is not in allowed list for high security projects" in {
-    val resourceService = new FakeGoogleResourceService {
-      override def getLabels(project: GoogleProject)(implicit ev: Ask[IO, TraceId]): IO[Option[Map[String, String]]] =
-        IO.pure(Some(Map(SECURITY_GROUP -> "high")))
-    }
-    val userEmail = WorkbenchEmail("allowlist")
-    val interp = makeInterp(
-      QueueFactory.makePublisherQueue(),
-      enableCustomAppCheckFlag = true,
-      googleResourceService = resourceService,
-      customAppConfig = gkeCustomAppConfig.copy(customApplicationAllowList =
-        CustomApplicationAllowListConfig(List("https://dummy"), List())
-      )
-    )
-    val res =
-      interp.checkIfAppCreationIsAllowed(userEmail, project, Uri.unsafeFromString("https://dummy"))
-    res.attempt
-      .unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-      .swap
-      .toOption
-      .get
-      .isInstanceOf[ForbiddenError] shouldBe true
   }
 
   def createAppForAutodeleteTests(autodeleteEnabled: Boolean,

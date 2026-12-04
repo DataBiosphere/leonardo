@@ -15,12 +15,7 @@ import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao._
 import org.broadinstitute.dsde.workbench.leonardo.dao.google.MockGoogleOAuth2Service
 import org.broadinstitute.dsde.workbench.leonardo.db.TestComponent
-import org.broadinstitute.dsde.workbench.leonardo.dns.{
-  KubernetesDnsCache,
-  KubernetesDnsCacheKey,
-  RuntimeDnsCache,
-  RuntimeDnsCacheKey
-}
+import org.broadinstitute.dsde.workbench.leonardo.dns.{AppDnsCache, AppDnsCacheKey, RuntimeDnsCache, RuntimeDnsCacheKey}
 import org.broadinstitute.dsde.workbench.leonardo.http.service._
 import org.broadinstitute.dsde.workbench.leonardo.util._
 import org.broadinstitute.dsde.workbench.model.UserInfo
@@ -110,8 +105,6 @@ trait TestLeoRoutes {
     allowListAuthProvider,
     QueueFactory.makePublisherQueue(),
     Some(FakeGoogleComputeService),
-    Some(FakeGoogleResourceService),
-    Config.gkeCustomAppConfig,
     MockSamService
   )
 
@@ -130,12 +123,12 @@ trait TestLeoRoutes {
   val runtimeDnsCache =
     new RuntimeDnsCache[IO](proxyConfig, testDbRef, hostToIpMapping, runtimeDnsCaffeineCache)
 
-  val underlyingKubernetesDnsCache =
-    Caffeine.newBuilder().maximumSize(10000L).build[KubernetesDnsCacheKey, scalacache.Entry[HostStatus]]()
-  val kubernetesDnsCaffeineCache: Cache[IO, KubernetesDnsCacheKey, HostStatus] =
-    CaffeineCache[IO, KubernetesDnsCacheKey, HostStatus](underlyingKubernetesDnsCache)
-  val kubernetesDnsCache =
-    new KubernetesDnsCache[IO](proxyConfig, testDbRef, hostToIpMapping, kubernetesDnsCaffeineCache)
+  val underlyingAppDnsCache =
+    Caffeine.newBuilder().maximumSize(10000L).build[AppDnsCacheKey, scalacache.Entry[HostStatus]]()
+  val appDnsCaffeineCache: Cache[IO, AppDnsCacheKey, HostStatus] =
+    CaffeineCache[IO, AppDnsCacheKey, HostStatus](underlyingAppDnsCache)
+  val appDnsCache =
+    new AppDnsCache[IO](proxyConfig, testDbRef, hostToIpMapping, appDnsCaffeineCache)
 
   val underlyingGoogleTokenCache =
     Caffeine.newBuilder().maximumSize(10000L).build[String, scalacache.Entry[(UserInfo, Instant)]]()
@@ -153,7 +146,7 @@ trait TestLeoRoutes {
                                           MockJupyterDAO,
                                           allowListAuthProvider,
                                           runtimeDnsCache,
-                                          kubernetesDnsCache,
+                                          appDnsCache,
                                           googleTokenCache,
                                           samResourceCache,
                                           MockGoogleOAuth2Service

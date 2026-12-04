@@ -15,7 +15,7 @@ import cats.effect.unsafe.implicits.global
 import cats.mtl.Ask
 import de.heikoseeberger.akkahttpcirce.ErrorAccumulatingCirceSupport._
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
 import org.broadinstitute.dsde.workbench.leonardo.config.{ProxyConfig, RefererConfig}
 import org.broadinstitute.dsde.workbench.leonardo.dao._
@@ -205,7 +205,7 @@ class ProxyRoutesSpec
         MockJupyterDAO,
         allowListAuthProvider,
         runtimeDnsCache,
-        kubernetesDnsCache,
+        appDnsCache,
         googleTokenCache,
         samResourceCache,
         MockGoogleOAuth2Service,
@@ -235,7 +235,7 @@ class ProxyRoutesSpec
         MockJupyterDAO,
         new BaseMockAuthProvider(),
         runtimeDnsCache,
-        kubernetesDnsCache,
+        appDnsCache,
         googleTokenCache,
         samResourceCache,
         MockGoogleOAuth2Service,
@@ -534,7 +534,7 @@ class ProxyRoutesSpec
         MockJupyterDAO,
         allowListAuthProvider,
         runtimeDnsCache,
-        kubernetesDnsCache,
+        appDnsCache,
         googleTokenCache,
         samResourceCache,
         MockGoogleOAuth2Service,
@@ -770,7 +770,7 @@ class ProxyRoutesSpec
                            jupyterDAO,
                            allowListAuthProvider,
                            runtimeDnsCache,
-                           kubernetesDnsCache,
+                           appDnsCache,
                            googleTokenCache,
                            samResourceCache,
                            MockGoogleOAuth2Service

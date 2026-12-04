@@ -8,11 +8,9 @@ import org.broadinstitute.dsde.workbench.leonardo.LeonardoApiClient._
 import org.broadinstitute.dsde.workbench.leonardo.TestUser.{getAuthTokenAndAuthorization, Ron}
 import org.broadinstitute.dsde.workbench.leonardo.http.{CreateAppRequest, ListAppResponse, PersistentDiskRequest}
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
-import org.broadinstitute.dsde.workbench.service.util.Tags
 import org.http4s.headers.Authorization
 import org.http4s.{AuthScheme, Credentials}
 import org.scalatest.prop.TableDrivenPropertyChecks
-import org.scalatest.tagobjects.Retryable
 import org.scalatest.{
   Assertion,
   BeforeAndAfterEachTestData,
@@ -75,11 +73,7 @@ class AppLifecycleSpec
     }
   }
 
-  def createAppRequest(appType: AppType,
-                       workspaceName: String,
-                       descriptorPath: Option[org.http4s.Uri],
-                       allowedChartName: Option[AllowedChartName] = None
-  ): CreateAppRequest = defaultCreateAppRequest.copy(
+  def createAppRequest(workspaceName: String): CreateAppRequest = defaultCreateAppRequest.copy(
     diskConfig = Some(
       PersistentDiskRequest(
         Generators.genDiskName.sample.get,
@@ -88,39 +82,14 @@ class AppLifecycleSpec
         Map.empty
       )
     ),
-    allowedChartName = allowedChartName,
-    appType = appType,
     customEnvironmentVariables = Map("WORKSPACE_NAME" -> workspaceName),
-    descriptorPath = descriptorPath,
     sourceWorkspaceId = None
   )
-  // Test galaxy app first so that there will be a GKE cluster created already for the next two tests
-  // "create GALAXY app, start/stop, delete it and re-create it with same disk" ignore { googleProject =>
-  //   test(googleProject, createAppRequest(AppType.Galaxy, "Galaxy-Workshop-ASHG_2020_GWAS_Demo", None), true, true)
+  // "create GALAXY app, delete it and re-create it with same disk" ignore { googleProject =>
+  //   test(googleProject, createAppRequest("Galaxy-Workshop-ASHG_2020_GWAS_Demo"), true)
   // }
 
-  "create CUSTOM app then delete it" taggedAs Retryable ignore { googleProject =>
-    test(
-      googleProject,
-      createAppRequest(
-        AppType.Custom,
-        "custom-test-workspace",
-        Some(
-          org.http4s.Uri.unsafeFromString(
-            "https://raw.githubusercontent.com/DataBiosphere/terra-app/main/apps/ucsc_genome_browser/app.yaml"
-          )
-        )
-      ),
-      false,
-      false
-    )
-  }
-
-  def test(googleProject: GoogleProject,
-           createAppRequest: CreateAppRequest,
-           testStartStop: Boolean,
-           testPersistentDisk: Boolean
-  ): Assertion = {
+  def test(googleProject: GoogleProject, createAppRequest: CreateAppRequest, testPersistentDisk: Boolean): Assertion = {
     val appName = randomAppName
     val restoreAppName = AppName(s"restore-${appName.value}")
 
@@ -153,54 +122,6 @@ class AppLifecycleSpec
         _ = monitorCreateResult.status shouldBe AppStatus.Running
 
         _ <- IO.sleep(1 minute)
-
-        _ <-
-          if (!testStartStop) IO.unit
-          else {
-            for {
-              // Stop the app
-              _ <- LeonardoApiClient.stopApp(googleProject, appName)
-
-              // Verify getApp again
-              getAppResponse <- getApp
-              _ = getAppResponse.status should (be(AppStatus.Stopping) or be(AppStatus.PreStopping) or be(
-                AppStatus.Stopped
-              ))
-
-              // Verify the app eventually becomes Stopped. Resizing nodepool to 0 takes more than 10 minutes
-              _ <- IO.sleep(10 minutes)
-              monitorStopResult <- streamUntilDoneOrTimeout(
-                getApp,
-                120,
-                10 seconds,
-                s"AppCreationSpec: app ${googleProject.value}/${appName.value} did not finish stopping after 20 minutes"
-              )(implicitly, appInStateOrError(AppStatus.Stopped))
-              _ <- loggerIO.info(
-                s"AppCreationSpec: app ${googleProject.value}/${appName.value} stop result: $monitorStopResult"
-              )
-              _ = monitorStopResult.status shouldBe AppStatus.Stopped
-
-              // Start the app
-              _ <- LeonardoApiClient.startApp(googleProject, appName)
-
-              // Verify getApp again
-              getAppResponse <- getApp
-              _ = getAppResponse.status should (be(AppStatus.Starting) or be(AppStatus.PreStarting))
-
-              // Verify the app eventually becomes Running
-              _ <- IO.sleep(30 seconds)
-              monitorStartResult <- streamUntilDoneOrTimeout(
-                getApp,
-                120,
-                10 seconds,
-                s"AppCreationSpec: app ${googleProject.value}/${appName.value} did not finish starting after 20 minutes"
-              )(implicitly, appInStateOrError(AppStatus.Running))
-              _ <- loggerIO.info(
-                s"AppCreationSpec: app ${googleProject.value}/${appName.value} start result: $monitorStartResult"
-              )
-              _ = monitorStartResult.status shouldBe AppStatus.Running
-            } yield ()
-          }
 
         // Delete the app
         _ <- LeonardoApiClient.deleteApp(googleProject, appName, !testPersistentDisk)

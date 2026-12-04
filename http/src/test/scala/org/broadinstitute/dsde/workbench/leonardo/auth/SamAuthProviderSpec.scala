@@ -9,7 +9,7 @@ import cats.syntax.all._
 import com.github.benmanes.caffeine.cache.Caffeine
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
 import org.broadinstitute.dsde.workbench.leonardo.JsonCodec._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.{appContext, defaultMockitoAnswer}
 import org.broadinstitute.dsde.workbench.leonardo.dao._
@@ -30,16 +30,11 @@ import scala.jdk.CollectionConverters._
 
 class SamAuthProviderSpec extends AnyFlatSpec with LeonardoTestSuite with BeforeAndAfter with MockitoSugar {
   val samAuthProviderConfigWithoutCache: SamAuthProviderConfig =
-    SamAuthProviderConfig(false,
-                          customAppCreationAllowedGroup = GroupName("custom_app_users"),
-                          sasAppCreationAllowedGroup = GroupName("sas_app_users")
-    )
+    SamAuthProviderConfig(false)
   val samAuthProviderConfigWithCache: SamAuthProviderConfig = SamAuthProviderConfig(
     true,
     10,
-    1.minutes,
-    customAppCreationAllowedGroup = GroupName("custom_app_users"),
-    sasAppCreationAllowedGroup = GroupName("sas_app_users")
+    1.minutes
   )
 
   val disabledUserInfo =
@@ -594,7 +589,7 @@ class SamAuthProviderSpec extends AnyFlatSpec with LeonardoTestSuite with Before
     mockSam.persistentDisks.get((diskSamResource, authHeader)) shouldBe Some(
       PersistentDiskAction.allActions
     )
-    mockSam.createResourceWithGoogleProjectParent(KubernetesTestData.appSamId, userEmail, project).unsafeRunSync()
+    mockSam.createResourceWithGoogleProjectParent(AppTestData.appSamId, userEmail, project).unsafeRunSync()
     mockSam.apps.get((appSamId, authHeader)) shouldBe Some(
       AppAction.allActions
     )
@@ -602,7 +597,7 @@ class SamAuthProviderSpec extends AnyFlatSpec with LeonardoTestSuite with Before
       MockSamDAO.appManagerActions
     )
     mockSam
-      .createResourceWithWorkspaceParent(KubernetesTestData.sharedAppSamId, userEmail, userInfo, workspaceId)
+      .createResourceWithWorkspaceParent(AppTestData.sharedAppSamId, userEmail, userInfo, workspaceId)
       .unsafeRunSync()
     mockSam.apps.get((sharedAppSamId, authHeader)) shouldBe Some(
       AppAction.allActions

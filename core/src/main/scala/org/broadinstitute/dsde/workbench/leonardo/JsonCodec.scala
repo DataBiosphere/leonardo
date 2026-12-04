@@ -3,15 +3,12 @@ package org.broadinstitute.dsde.workbench.leonardo
 import cats.syntax.all._
 import io.circe.syntax._
 import io.circe.{Decoder, DecodingFailure, Encoder, Json}
-import org.broadinstitute.dsde.workbench.google2.GKEModels.{KubernetesClusterName, NodepoolName}
 import org.broadinstitute.dsde.workbench.google2.JsonCodec.{traceIdDecoder, traceIdEncoder}
-import org.broadinstitute.dsde.workbench.google2.KubernetesModels.KubernetesApiServerIp
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceName}
 import org.broadinstitute.dsde.workbench.google2.{
   DataprocRole,
   DiskName,
   KubernetesName,
-  Location,
   MachineTypeName,
   NetworkName,
   OperationName,
@@ -35,7 +32,7 @@ import org.broadinstitute.dsde.workbench.model.google.{
 }
 import org.broadinstitute.dsde.workbench.model.{IP, WorkbenchEmail, WorkbenchUserId}
 import org.broadinstitute.dsde.workbench.util2.InstanceName
-import org.broadinstitute.dsp.ChartName
+import org.broadinstitute.dsde.workbench.leonardo.ChartName
 import org.http4s.Uri
 
 import java.net.URL
@@ -207,38 +204,16 @@ object JsonCodec {
     "traceId"
   )(x => RuntimeError.unapply(x).get)
   implicit val errorSourceEncoder: Encoder[ErrorSource] = Encoder.encodeString.contramap(_.toString)
-  implicit val allowedChartNameEncoder: Encoder[AllowedChartName] = Encoder.encodeString.contramap(_.asString)
   implicit val chartNameEncoder: Encoder[ChartName] = Encoder.encodeString.contramap(_.asString)
   implicit val errorActionEncoder: Encoder[ErrorAction] = Encoder.encodeString.contramap(_.toString)
   implicit val appErrorEncoder: Encoder[AppError] =
     Encoder.forProduct6("errorMessage", "timestamp", "action", "source", "googleErrorCode", "traceId")(x =>
       AppError.unapply(x).get
     )
-  implicit val nodepoolIdEncoder: Encoder[NodepoolLeoId] = Encoder.encodeLong.contramap(_.id)
-  implicit val nodepoolNameEncoder: Encoder[NodepoolName] = Encoder.encodeString.contramap(_.value)
-  implicit val nodepoolStatusEncoder: Encoder[NodepoolStatus] = Encoder.encodeString.contramap(status =>
-    status match {
-      case NodepoolStatus.Precreating => NodepoolStatus.Provisioning.toString
-      case _                          => status.toString
-    }
-  )
   implicit val numNodesEncoder: Encoder[NumNodes] = Encoder.encodeInt.contramap(_.amount)
-  implicit val autoscalingMinEncoder: Encoder[AutoscalingMin] = Encoder.encodeInt.contramap(_.amount)
-  implicit val autoscalingMaxEncoder: Encoder[AutoscalingMax] = Encoder.encodeInt.contramap(_.amount)
-  implicit val autoscalingConfigEncoder: Encoder[AutoscalingConfig] =
-    Encoder.forProduct2("autoscalingMin", "autoscalingMax")(x => AutoscalingConfig.unapply(x).get)
   implicit val kubernetesRuntimeConfigEncoder: Encoder[KubernetesRuntimeConfig] =
     Encoder.forProduct3("numNodes", "machineType", "autoscalingEnabled")(x => KubernetesRuntimeConfig.unapply(x).get)
 
-  implicit val locationEncoder: Encoder[Location] = Encoder.encodeString.contramap(_.value)
-  implicit val kubeClusterIdEncoder: Encoder[KubernetesClusterLeoId] = Encoder.encodeLong.contramap(_.id)
-  implicit val kubeClusterNameEncoder: Encoder[KubernetesClusterName] = Encoder.encodeString.contramap(_.value)
-  implicit val kubeClusterStatusEncoder: Encoder[KubernetesClusterStatus] = Encoder.encodeString.contramap(status =>
-    status match {
-      case KubernetesClusterStatus.Precreating => KubernetesClusterStatus.Provisioning.toString
-      case _                                   => status.toString
-    }
-  )
   implicit val appSamIdEncoder: Encoder[AppSamResourceId] = Encoder.encodeString.contramap(_.resourceId)
   implicit val namespaceEncoder: Encoder[NamespaceName] = Encoder.encodeString.contramap(_.value)
   implicit val appNameEncoder: Encoder[AppName] = Encoder.encodeString.contramap(_.value)
@@ -255,17 +230,9 @@ object JsonCodec {
   implicit val serviceNameEncoder: Encoder[ServiceName] = Encoder.encodeString.contramap(_.value)
   implicit val serviceNameDecoder: Decoder[ServiceName] = Decoder.decodeString.map(s => ServiceName(s))
 
-  implicit val apiServerIpEncoder: Encoder[KubernetesApiServerIp] = Encoder.encodeString.contramap(_.value)
   implicit val networkNameEncoder: Encoder[NetworkName] = Encoder.encodeString.contramap(_.value)
   implicit val subNetworkNameEncoder: Encoder[SubnetworkName] = Encoder.encodeString.contramap(_.value)
   implicit val ipRangeEncoder: Encoder[IpRange] = Encoder.encodeString.contramap(_.value)
-
-  implicit val networkFieldsEncoder: Encoder[NetworkFields] =
-    Encoder.forProduct3("networkName", "subNetworkName", "subNetworkIpRange")(x => NetworkFields.unapply(x).get)
-  implicit val kubeAsyncFieldEncoder: Encoder[KubernetesClusterAsyncFields] =
-    Encoder.forProduct3("loadBalancerIp", "apiServerIp", "networkInfo")(x =>
-      KubernetesClusterAsyncFields.unapply(x).get
-    )
 
   implicit val instanceNameEncoder: Encoder[InstanceName] = Encoder.encodeString.contramap(_.value)
   implicit val dataprocRoleEncoder: Encoder[DataprocRole] =
@@ -555,17 +522,8 @@ object JsonCodec {
   implicit val appErrorDecoder: Decoder[AppError] =
     Decoder.forProduct6("errorMessage", "timestamp", "action", "source", "googleErrorCode", "traceId")(AppError.apply)
 
-  implicit val nodepoolIdDecoder: Decoder[NodepoolLeoId] = Decoder.decodeLong.map(NodepoolLeoId)
-  implicit val nodepoolNameDecoder: Decoder[NodepoolName] =
-    Decoder.decodeString.emap(s => KubernetesName.withValidation(s, NodepoolName).leftMap(_.getMessage))
-  implicit val nodepoolStatusDecoder: Decoder[NodepoolStatus] =
-    Decoder.decodeString.emap(s => NodepoolStatus.stringToObject.get(s).toRight(s"Invalid nodepool status ${s}"))
   implicit val numNodesDecoder: Decoder[NumNodes] =
     Decoder.decodeInt.emap(n => if (n < 1) Left("Minimum number of nodes is 1") else Right(NumNodes.apply(n)))
-  implicit val autoscalingMinDecoder: Decoder[AutoscalingMin] = Decoder.decodeInt.map(AutoscalingMin)
-  implicit val autoscalingMaxDecoder: Decoder[AutoscalingMax] = Decoder.decodeInt.map(AutoscalingMax)
-  implicit val autoscalingConfigDecoder: Decoder[AutoscalingConfig] =
-    Decoder.forProduct2("autoscalingMin", "autoscalingMax")(AutoscalingConfig.apply)
   implicit val kubernetesRuntimeConfigDecoder: Decoder[KubernetesRuntimeConfig] =
     Decoder.forProduct3("numNodes", "machineType", "autoscalingEnabled")(KubernetesRuntimeConfig.apply)
   implicit val computeClassDecoder: Decoder[ComputeClass] = Decoder.decodeString.emap(s =>
@@ -574,13 +532,6 @@ object JsonCodec {
   implicit val autopilotDecoder: Decoder[Autopilot] =
     Decoder.forProduct4("computeClass", "cpuInMillicores", "memoryInGb", "ephemeralStorageInGb")(Autopilot.apply)
 
-  implicit val locationDecoder: Decoder[Location] = Decoder.decodeString.map(Location)
-  implicit val kubeClusterIdDecoder: Decoder[KubernetesClusterLeoId] = Decoder.decodeLong.map(KubernetesClusterLeoId)
-  implicit val kubeClusterNameDecoder: Decoder[KubernetesClusterName] =
-    Decoder.decodeString.emap(s => KubernetesName.withValidation(s, KubernetesClusterName).leftMap(_.getMessage))
-  implicit val kubeClusterStatusDecoder: Decoder[KubernetesClusterStatus] = Decoder.decodeString.emap(s =>
-    KubernetesClusterStatus.stringToObject.get(s).toRight(s"Invalid cluster status ${s}")
-  )
   implicit val appAccessScopeDecoder: Decoder[AppAccessScope] =
     Decoder.decodeString.emap(s => AppAccessScope.stringToObject.get(s).toRight(s"Invalid app accessScope ${s}"))
 
@@ -600,17 +551,10 @@ object JsonCodec {
     Decoder.decodeString.emap(s => AppType.stringToObject.get(s).toRight(s"Invalid app type ${s}"))
 
   implicit val chartNameDecoder: Decoder[ChartName] = Decoder.decodeString.map(ChartName)
-  implicit val allowedChartNameDecoder: Decoder[AllowedChartName] =
-    Decoder.decodeString.emap(x => AllowedChartName.stringToObject.get(x).toRight("chart name not allowed"))
 
-  implicit val apiServerIpDecoder: Decoder[KubernetesApiServerIp] = Decoder.decodeString.map(KubernetesApiServerIp)
   implicit val networkNameDecoder: Decoder[NetworkName] = Decoder.decodeString.map(NetworkName)
   implicit val subNetworkNameDecoder: Decoder[SubnetworkName] = Decoder.decodeString.map(SubnetworkName)
   implicit val ipRangeDecoder: Decoder[IpRange] = Decoder.decodeString.map(IpRange)
-  implicit val networkFieldsDecoder: Decoder[NetworkFields] =
-    Decoder.forProduct3("networkName", "subNetworkName", "subNetworkIpRange")(NetworkFields)
-  implicit val kubeAsyncFieldDecoder: Decoder[KubernetesClusterAsyncFields] =
-    Decoder.forProduct3("loadBalancerIp", "apiServerIp", "networkInfo")(KubernetesClusterAsyncFields)
 
   implicit val dataprocInstanceKeyDecoder: Decoder[DataprocInstanceKey] = Decoder.forProduct3(
     "project",

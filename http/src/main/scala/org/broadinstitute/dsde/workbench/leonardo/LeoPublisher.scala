@@ -8,7 +8,7 @@ import fs2.Stream
 import org.broadinstitute.dsde.workbench.leonardo.db._
 import org.broadinstitute.dsde.workbench.leonardo.http.dbioToIO
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubCodec._
-import org.broadinstitute.dsde.workbench.leonardo.monitor.{ClusterNodepoolAction, LeoPubsubMessage}
+import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoPubsubMessage
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
 import org.broadinstitute.dsde.workbench.util2.messaging.CloudPublisher
@@ -87,30 +87,9 @@ final class LeoPublisher[F[_]](
         case m: LeoPubsubMessage.DeleteRuntimeMessage =>
           clusterQuery.markPendingDeletion(m.runtimeId, now).transaction
         case m: LeoPubsubMessage.DeleteAppMessage =>
-          KubernetesServiceDbQueries.markPendingAppDeletion(m.appId, m.diskId, now).transaction
+          appQuery.markPendingAppDeletion(m.appId, m.diskId, now).transaction
         case m: LeoPubsubMessage.CreateAppMessage =>
-          m.clusterNodepoolAction match {
-            case Some(ClusterNodepoolAction.CreateClusterAndNodepool(clusterId, defaultNodepoolId, nodepoolId)) =>
-              KubernetesServiceDbQueries
-                .markPendingCreating(m.appId, Some(clusterId), Some(defaultNodepoolId), Some(nodepoolId))
-                .transaction
-            case Some(ClusterNodepoolAction.CreateNodepool(nodepoolId)) =>
-              KubernetesServiceDbQueries
-                .markPendingCreating(m.appId, None, None, Some(nodepoolId))
-                .transaction
-            case Some(ClusterNodepoolAction.CreateCluster(clusterId)) =>
-              KubernetesServiceDbQueries
-                .markPendingCreating(m.appId, Some(clusterId), None, None)
-                .transaction
-            case None =>
-              KubernetesServiceDbQueries
-                .markPendingCreating(m.appId, None, None, None)
-                .transaction
-          }
-        case m: LeoPubsubMessage.StopAppMessage =>
-          appQuery.updateStatus(m.appId, AppStatus.Stopping).transaction
-        case m: LeoPubsubMessage.StartAppMessage =>
-          appQuery.updateStatus(m.appId, AppStatus.Starting).transaction
+          appQuery.updateStatus(m.appId, AppStatus.Provisioning).transaction
         case _: LeoPubsubMessage.UpdateDiskMessage =>
           F.unit
         case _: LeoPubsubMessage.UpdateRuntimeMessage =>

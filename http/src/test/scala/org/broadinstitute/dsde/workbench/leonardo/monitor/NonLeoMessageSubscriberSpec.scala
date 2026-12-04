@@ -2,27 +2,19 @@ package org.broadinstitute.dsde.workbench.leonardo
 package monitor
 
 import cats.effect.IO
-import cats.effect.std.Queue
 import cats.mtl.Ask
 import com.google.cloud.compute.v1.Instance
 import io.circe.parser.decode
 import io.circe.{CursorOp, DecodingFailure}
 import org.broadinstitute.dsde.workbench.google2.mock.FakeGoogleComputeService
 import org.broadinstitute.dsde.workbench.google2.{GoogleComputeService, ZoneName}
-import org.broadinstitute.dsde.workbench.leonardo.AsyncTaskProcessor.Task
-import org.broadinstitute.dsde.workbench.leonardo.CommonTestData.{makeCluster, traceId}
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{makeKubeCluster, makeNodepool}
+import org.broadinstitute.dsde.workbench.leonardo.CommonTestData.makeCluster
 import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao.{MockSamDAO, SamDAO}
-import org.broadinstitute.dsde.workbench.leonardo.db.{clusterQuery, kubernetesClusterQuery, TestComponent}
+import org.broadinstitute.dsde.workbench.leonardo.db.{clusterQuery, TestComponent}
 import org.broadinstitute.dsde.workbench.leonardo.http.dbioToIO
-import org.broadinstitute.dsde.workbench.leonardo.monitor.NonLeoMessage.{
-  DeleteKubernetesClusterMessage,
-  DeleteNodepoolMessage
-}
 import org.broadinstitute.dsde.workbench.leonardo.monitor.NonLeoMessageSubscriber.nonLeoMessageDecoder
-import org.broadinstitute.dsde.workbench.leonardo.util.GKEAlgebra
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.util2.InstanceName
@@ -62,35 +54,6 @@ class NonLeoMessageSubscriberSpec extends AnyFlatSpec with LeonardoTestSuite wit
       GoogleProject("general-dev-billing-account")
     )
     decode[NonLeoMessage](jsonString) shouldBe Right(expectedResult)
-
-    val jsonStringDeleteKubernetesCluster =
-      """
-        |{
-        | "clusterId": 1,
-        | "project": "project1"
-        |}
-        |""".stripMargin
-    val expectedResult2 = NonLeoMessage.DeleteKubernetesClusterMessage(
-      KubernetesClusterLeoId(1),
-      GoogleProject("project1")
-    )
-    decode[NonLeoMessage](jsonStringDeleteKubernetesCluster) shouldBe Right(expectedResult2)
-
-    val jsonStringDeleteNodepool =
-      """
-        |{
-        | "messageType": "deleteNodepool",
-        | "nodepoolId": 1,
-        | "googleProject": "project1",
-        | "traceId": "test"
-        |}
-        |""".stripMargin
-    val expectedResultDeleteNodepool = NonLeoMessage.DeleteNodepoolMessage(
-      NodepoolLeoId(1),
-      GoogleProject("project1"),
-      Some(TraceId("test"))
-    )
-    decode[NonLeoMessage](jsonStringDeleteNodepool) shouldBe Right(expectedResultDeleteNodepool)
   }
 
   it should "decode NonLeoMessage.CryptominingScc properly" in {
@@ -385,59 +348,19 @@ class NonLeoMessageSubscriberSpec extends AnyFlatSpec with LeonardoTestSuite wit
     }
   }
 
-  it should "handle DeleteKubernetesClusterMessage" in isolatedDbTest {
-    val subscriber = makeSubscribler()
-
-    val res = for {
-      savedCluster <- IO(makeKubeCluster(1).save())
-      msg = DeleteKubernetesClusterMessage(
-        savedCluster.id,
-        savedCluster.cloudContext.asInstanceOf[CloudContext.Gcp].value
-      )
-      _ <- subscriber.handleDeleteKubernetesClusterMessage(msg)
-      clusterOpt <- kubernetesClusterQuery.getMinimalClusterById(savedCluster.id).transaction
-    } yield clusterOpt.get.status shouldBe KubernetesClusterStatus.Deleting
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
-  it should "handle DeleteNodepoolMessage" in isolatedDbTest {
-    val subscriber = makeSubscribler()
-
-    val res = for {
-      traceId <- traceId.ask[TraceId]
-      savedCluster = makeKubeCluster(1).save()
-      savedNodepool = makeNodepool(1, savedCluster.id).save()
-      msg = DeleteNodepoolMessage(savedNodepool.id,
-                                  savedCluster.cloudContext.asInstanceOf[CloudContext.Gcp].value,
-                                  Some(traceId)
-      )
-
-      attempt <- subscriber.messageResponder(msg).attempt
-    } yield attempt shouldBe Right(())
-
-    res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
-  }
-
   def makeSubscribler(
-    gkeInterp: GKEAlgebra[IO] = new MockGKEService,
     samDao: SamDAO[IO] = new MockSamDAO,
     computeService: GoogleComputeService[IO] = FakeGoogleComputeService,
-    publisher: CloudPublisher[IO] = mock[CloudPublisher[IO]],
-    asyncTaskQueue: Queue[IO, Task[IO]] =
-      Queue.bounded[IO, Task[IO]](10).unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
+    publisher: CloudPublisher[IO] = mock[CloudPublisher[IO]]
   ): NonLeoMessageSubscriber[IO] = {
     val googleSubscriber = new FakeGoogleSubcriber[NonLeoMessage]
     new NonLeoMessageSubscriber(
       NonLeoMessageSubscriberConfig(Config.gceConfig.userDiskDeviceName),
-      gkeInterp,
       computeService,
       samDao,
       MockAuthProvider,
       googleSubscriber,
-      publisher,
-      asyncTaskQueue,
-      MockSamService
+      publisher
     )
   }
 }

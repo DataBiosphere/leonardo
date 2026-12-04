@@ -7,10 +7,9 @@ import akka.http.scaladsl.model.StatusCodes
 import akka.http.scaladsl.server
 import akka.http.scaladsl.server.Directives._
 import cats.effect.IO
-import cats.implicits.catsSyntaxEitherId
 import cats.mtl.Ask
 import de.heikoseeberger.akkahttpcirce.ErrorAccumulatingCirceSupport._
-import io.circe.{Decoder, DecodingFailure, Encoder, KeyEncoder}
+import io.circe.{Decoder, Encoder, KeyEncoder}
 import io.opencensus.scala.akka.http.TracingDirective.traceRequestForService
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
 import org.broadinstitute.dsde.workbench.leonardo.JsonCodec._
@@ -19,7 +18,6 @@ import org.broadinstitute.dsde.workbench.leonardo.http.service.AppService
 import org.broadinstitute.dsde.workbench.model.UserInfo
 import org.broadinstitute.dsde.workbench.model.google.{GcsBucketName, GoogleProject}
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
-import org.http4s.Uri
 
 class AppRoutes(kubernetesService: AppService[IO], userInfoDirectives: UserInfoDirectives)(implicit
   metrics: OpenTelemetryMetrics[IO]
@@ -120,17 +118,7 @@ class AppRoutes(kubernetesService: AppService[IO], userInfoDirectives: UserInfoD
                                     req: CreateAppRequest
   )(implicit ev: Ask[IO, AppContext]): IO[ToResponseMarshallable] =
     for {
-      _ <- req.allowedChartName match {
-        case Some(cn) =>
-          val tags = Map("appType" -> req.appType.toString) + ("chartName" -> cn.asString)
-          metrics.incrementCounter("createAllowedApp",
-                                   1,
-                                   tags
-          ) // Prometheus doesn't support modifying existing labels. Hence create new metrics for ALLOWED app
-        case None =>
-          val tags = Map("appType" -> req.appType.toString)
-          metrics.incrementCounter("createApp", 1, tags)
-      }
+      _ <- metrics.incrementCounter("createApp", 1, Map("appType" -> req.appType.toString))
       _ <- withSpanResource("createApp",
                             kubernetesService.createApp(
                               userInfo,
@@ -217,14 +205,6 @@ class AppRoutes(kubernetesService: AppService[IO], userInfoDirectives: UserInfoD
 }
 
 object AppRoutes {
-  implicit val numNodepoolsDecoder: Decoder[NumNodepools] = Decoder.decodeInt.emap(n =>
-    n match {
-      case n if n < 1   => Left("Minimum number of nodepools is 1")
-      case n if n > 200 => Left("Maximum number of nodepools is 200")
-      case _            => Right(NumNodepools.apply(n))
-    }
-  )
-
   implicit val updateAppRequestDecoder: Decoder[UpdateAppRequest] =
     Decoder.instance { x =>
       for {
@@ -241,8 +221,6 @@ object AppRoutes {
         d <- x.downField("diskConfig").as[Option[PersistentDiskRequest]]
         l <- x.downField("labels").as[Option[LabelMap]]
         cv <- x.downField("customEnvironmentVariables").as[Option[LabelMap]]
-        dp <- x.downField("descriptorPath").as[Option[Uri]]
-        ea <- x.downField("extraArgs").as[Option[List[String]]]
         wsi <- x.downField("workspaceId").as[Option[WorkspaceId]]
         swi <- x.downField("sourceWorkspaceId").as[Option[WorkspaceId]]
         adte <- x.downField("autodeleteEnabled").as[Option[Boolean]]
@@ -250,32 +228,14 @@ object AppRoutes {
         autopilot <- x.downField("autopilot").as[Option[Autopilot]]
         bucketNameToMount <- x.downField("bucketNameToMount").as[Option[GcsBucketName]]
 
-        optStr <- x.downField("appType").as[Option[String]]
-        cn <- x.downField("allowedChartName").as[Option[AllowedChartName]]
-        // TODO: once AOU has migrated to use the new app type, we can use much simpler version instead of this workaround for backwards compatibility
-        (appType, allowedChartName) <- optStr match {
-          case Some(value) =>
-            AppType.stringToObject
-              .get(value) match {
-              case Some(v) => (v, cn).asRight[DecodingFailure]
-              case None =>
-                if (value == "RSTUDIO")
-                  (AppType.Allowed, Some(AllowedChartName.RStudio)).asRight[DecodingFailure]
-                else
-                  DecodingFailure(s"Invalid app type ${value}", List.empty).asLeft[(AppType, Option[AllowedChartName])]
-            }
-          case None => (AppType.Galaxy, cn).asRight[DecodingFailure]
-        }
+        appType <- x.downField("appType").as[Option[AppType]]
       } yield CreateAppRequest(
         c,
-        appType,
-        allowedChartName,
+        appType.getOrElse(AppType.Galaxy),
         s,
         d,
         l.getOrElse(Map.empty),
         cv.getOrElse(Map.empty),
-        dp,
-        ea.getOrElse(List.empty),
         wsi,
         swi,
         adte,

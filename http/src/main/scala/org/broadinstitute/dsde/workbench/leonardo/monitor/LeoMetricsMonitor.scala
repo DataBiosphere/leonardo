@@ -9,7 +9,7 @@ import fs2.Stream
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.ServiceName
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao._
-import org.broadinstitute.dsde.workbench.leonardo.db.{clusterQuery, DbReference, KubernetesServiceDbQueries}
+import org.broadinstitute.dsde.workbench.leonardo.db.{appQuery, clusterQuery, DbReference}
 import org.broadinstitute.dsde.workbench.leonardo.http.dbioToIO
 import org.broadinstitute.dsde.workbench.leonardo.monitor.LeoMetric._
 import org.broadinstitute.dsde.workbench.model.TraceId
@@ -51,11 +51,11 @@ class LeoMetricsMonitor[F[_]](config: LeoMetricsMonitorConfig, appDAO: AppDAO[F]
   /** Queries the DB for all active apps and collects metrics */
   private[monitor] def retrieveAppMetrics(implicit ev: Ask[F, AppContext]): F[Unit] = for {
     _ <- logger.info(s"Retrieving app metrics...")
-    clusters <- KubernetesServiceDbQueries.listAppsForMetrics.transaction
-    appDbStatus = countAppsByDbStatus(clusters)
+    apps <- appQuery.listAppsForMetrics.transaction
+    appDbStatus = countAppsByDbStatus(apps)
     _ <- recordMetric(appDbStatus)
     _ <- logger.info(s"Recorded status metrics for ${appDbStatus.size} apps")
-    appHealth <- countAppsByHealth(clusters)
+    appHealth <- countAppsByHealth(apps)
     _ <- recordMetric(appHealth)
     _ <- logger.info(s"Recorded health metrics for ${appHealth.size} apps")
   } yield ()
@@ -75,15 +75,13 @@ class LeoMetricsMonitor[F[_]](config: LeoMetricsMonitorConfig, appDAO: AppDAO[F]
 
   /** Counts apps by (cloud, appType, status, chart) */
   private[monitor] def countAppsByDbStatus(
-    allClusters: List[KubernetesCluster]
+    allApps: List[App]
   ): Map[AppStatusMetric, Double] = {
-    val allApps = for {
-      c <- allClusters
-      n <- c.nodepools
-      a <- n.apps
+    val appMetrics = for {
+      a <- allApps
     } yield Map(
       AppStatusMetric(
-        c.cloudContext.cloudProvider,
+        a.cloudContext.cloudProvider,
         a.appType,
         a.status,
         getRuntimeUI(a.labels),
@@ -93,7 +91,7 @@ class LeoMetricsMonitor[F[_]](config: LeoMetricsMonitorConfig, appDAO: AppDAO[F]
 
     // combineAll folds a List[Map[metric -> 1]] structure to a Map[metric -> n]
     // using Monoid instances for List, Map, Int.
-    allApps.combineAll
+    appMetrics.combineAll
   }
 
   /** Counts runtimes by (cloud, status, image) */
@@ -115,15 +113,13 @@ class LeoMetricsMonitor[F[_]](config: LeoMetricsMonitorConfig, appDAO: AppDAO[F]
    * by (cloud, appType, chart).
    */
   private[monitor] def countAppsByHealth(
-    allClusters: List[KubernetesCluster]
+    allApps: List[App]
   )(implicit ev: Ask[F, AppContext]): F[Map[AppHealthMetric, Double]] = {
     val allServices = for {
-      c <- allClusters if c.asyncFields.isDefined
-      n <- c.nodepools
-      // Only care about Running apps for health check metrics
-      a <- n.apps if a.status == AppStatus.Running
+      // Only care about Running apps with a VM IP for health check metrics
+      a <- allApps if a.hostIp.isDefined && a.status == AppStatus.Running
       s <- a.appResources.services
-    } yield (c.cloudContext, a, s.config.name)
+    } yield (a.cloudContext, a, s.config.name)
 
     allServices
       .parTraverseN(parallelism) { case (cloudContext, app, serviceName) =>

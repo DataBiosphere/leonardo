@@ -10,7 +10,6 @@ import org.broadinstitute.dsde.workbench.google2.{
   DeviceName,
   FirewallRuleName,
   KubernetesName,
-  Location,
   MachineTypeName,
   MaxRetries,
   NetworkName,
@@ -41,11 +40,11 @@ import org.broadinstitute.dsde.workbench.leonardo.util.RuntimeInterpreterConfig.
   DataprocInterpreterConfig,
   GceInterpreterConfig
 }
-import org.broadinstitute.dsde.workbench.leonardo.util.{GKEInterpreterConfig, VPCInterpreterConfig}
+import org.broadinstitute.dsde.workbench.leonardo.util.{GalaxyVmInterpreterConfig, VPCInterpreterConfig}
 import org.broadinstitute.dsde.workbench.model.WorkbenchEmail
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.util.toScalaDuration
-import org.broadinstitute.dsp.{ChartName, ChartVersion, Release}
+import org.broadinstitute.dsde.workbench.leonardo.{ChartName, ChartVersion}
 import org.http4s.Uri
 
 import java.net.URL
@@ -388,15 +387,7 @@ object Config {
       SamAuthProviderConfig(
         config.getOrElse("notebookAuthCacheEnabled", true),
         config.getAs[Int]("notebookAuthCacheMaxSize").getOrElse(1000),
-        config.getAs[FiniteDuration]("notebookAuthCacheExpiryTime").getOrElse(15 minutes),
-        config
-          .getOrElse[GroupName]("customAppCreationAllowedGroup",
-                                throw new Exception("No customAppCreationAllowedGroup key found")
-          ),
-        config
-          .getOrElse[GroupName]("sasAppCreationAllowedGroup",
-                                throw new Exception("No sasAppCreationAllowedGroup key found")
-          )
+        config.getAs[FiniteDuration]("notebookAuthCacheExpiryTime").getOrElse(15 minutes)
       )
   }
 
@@ -476,10 +467,6 @@ object Config {
   }
 
   implicit private val networkTagValueReader: ValueReader[NetworkTag] = stringValueReader.map(NetworkTag)
-  implicit private val containerRegistryUsernameValueReader: ValueReader[ContainerRegistryUsername] =
-    stringValueReader.map(ContainerRegistryUsername)
-  implicit private val containerRegistryPasswordValueReader: ValueReader[ContainerRegistryPassword] =
-    stringValueReader.map(ContainerRegistryPassword)
   implicit private val firewallRuleNameValueReader: ValueReader[FirewallRuleName] =
     stringValueReader.map(FirewallRuleName)
   implicit private val networkLabelValueReader: ValueReader[NetworkLabel] = stringValueReader.map(NetworkLabel)
@@ -503,14 +490,6 @@ object Config {
         c.getInt("max-concurrent-tasks")
       )
   }
-
-  implicit private val customApplicationAllowListConfigReader: ValueReader[CustomApplicationAllowListConfig] =
-    ValueReader.relative { config =>
-      CustomApplicationAllowListConfig(
-        config.getStringList("default").asScala.toList,
-        config.getStringList("highSecurity").asScala.toList
-      )
-    }
 
   val dateAccessUpdaterConfig = config.as[DateAccessedUpdaterConfig]("dateAccessedUpdater")
   val applicationConfig = config.as[ApplicationConfig]("application")
@@ -545,7 +524,7 @@ object Config {
 
   val clusterToolMonitorConfig = config.as[ClusterToolConfig](path = "clusterToolMonitor")
   val runtimeDnsCacheConfig = config.as[CacheConfig]("runtimeDnsCache")
-  val kubernetesDnsCacheConfig = config.as[CacheConfig]("kubernetesDnsCache")
+  val appDnsCacheConfig = config.as[CacheConfig]("appDnsCache")
   val leoExecutionModeConfig = config.as[LeoExecutionModeConfig]("leonardoExecutionMode")
   val clusterBucketConfig = config.as[RuntimeBucketConfig]("clusterBucket")
 
@@ -598,81 +577,10 @@ object Config {
   val welderConfig = config.as[WelderConfig]("welder")
   val dbConcurrency = config.as[Long]("mysql.concurrency")
 
-  implicit private val cidrIPReader: ValueReader[CidrIP] = stringValueReader.map(CidrIP)
-  implicit val autopilotReader: ValueReader[AutopilotResource] = ValueReader.relative { config =>
-    AutopilotResource(
-      config.getInt("cpu"),
-      config.getInt("memory"),
-      config.getInt("ephemeral-storage")
-    )
-  }
-  implicit val autopilotConfigReader: ValueReader[AutopilotConfig] = ValueReader.relative { config =>
-    AutopilotConfig(
-      config.as[AutopilotResource]("welder"),
-      config.as[AutopilotResource]("wondershaper")
-    )
-  }
-  implicit private val kubeClusterConfigReader: ValueReader[KubernetesClusterConfig] = ValueReader.relative { config =>
-    KubernetesClusterConfig(
-      config.as[Location]("location"),
-      config.as[RegionName]("region"),
-      config.as[List[CidrIP]]("authorizedNetworks"),
-      config.as[KubernetesClusterVersion]("version"),
-      config.as[FiniteDuration]("nodepoolLockCacheExpiryTime"),
-      config.getInt("nodepoolLockCacheMaxSize"),
-      config.as[AutopilotConfig]("autopilot")
-    )
-  }
-
-  implicit private val maxNodepoolsPerDefaultNodeReader: ValueReader[MaxNodepoolsPerDefaultNode] =
-    intValueReader.map(MaxNodepoolsPerDefaultNode)
-
-  implicit private val defaultNodepoolConfigReader: ValueReader[DefaultNodepoolConfig] = ValueReader.relative {
-    config =>
-      DefaultNodepoolConfig(
-        config.as[MachineTypeName]("machineType"),
-        config.as[NumNodes]("numNodes"),
-        config.as[Boolean]("autoscalingEnabled"),
-        config.as[MaxNodepoolsPerDefaultNode]("maxNodepoolsPerDefaultNode")
-      )
-  }
-
-  implicit private val galaxyNodepoolConfigReader: ValueReader[GalaxyNodepoolConfig] = ValueReader.relative { config =>
-    GalaxyNodepoolConfig(
-      config.as[MachineTypeName]("machineType"),
-      config.as[NumNodes]("numNodes"),
-      config.as[Boolean]("autoscalingEnabled"),
-      config.as[AutoscalingConfig]("autoscalingConfig")
-    )
-  }
-
-  implicit private val autoscalingConfigReader: ValueReader[AutoscalingConfig] = ValueReader.relative { config =>
-    AutoscalingConfig(
-      config.as[AutoscalingMin]("autoscalingMin"),
-      config.as[AutoscalingMax]("autoscalingMax")
-    )
-  }
-
-  implicit private val ingressConfigReader: ValueReader[KubernetesIngressConfig] = ValueReader.relative { config =>
-    KubernetesIngressConfig(
-      config.as[NamespaceName]("namespace"),
-      config.as[Release]("release"),
-      config.as[ChartName]("chartName"),
-      config.as[ChartVersion]("chartVersion"),
-      config.as[ServiceName]("loadBalancerService"),
-      config.as[List[ValueConfig]]("values")
-    )
-  }
-
   implicit private val namespaceNameSuffixReader: ValueReader[NamespaceNameSuffix] =
     stringValueReader.map(NamespaceNameSuffix)
   implicit private val releaseNameSuffixReader: ValueReader[ReleaseNameSuffix] =
     stringValueReader.map(ReleaseNameSuffix)
-  implicit private val dbPasswordReader: ValueReader[DbPassword] = stringValueReader.map(DbPassword)
-  implicit private val cromwellBackendNameReader: ValueReader[CromwellBackendName] =
-    stringValueReader.map(CromwellBackendName)
-  implicit private val galaxyOrchUrlReader: ValueReader[GalaxyOrchUrl] = stringValueReader.map(GalaxyOrchUrl)
-  implicit private val galaxyDrsUrlReader: ValueReader[GalaxyDrsUrl] = stringValueReader.map(GalaxyDrsUrl)
 
   implicit private val galaxyAppConfigReader: ValueReader[GalaxyAppConfig] = ValueReader.relative { config =>
     GalaxyAppConfig(
@@ -681,11 +589,6 @@ object Config {
       config.as[ChartVersion]("chartVersion"),
       config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
       config.as[List[ServiceConfig]]("services"),
-      config.as[ServiceAccountName]("serviceAccountName"),
-      config.as[Boolean]("uninstallKeepHistory"),
-      config.as[DbPassword]("postgres.password"),
-      config.as[GalaxyOrchUrl]("orchUrl"),
-      config.as[GalaxyDrsUrl]("drsUrl"),
       config.as[Int]("minMemoryGb"),
       config.as[Int]("minNumOfCpus"),
       config.as[Boolean]("enabled")
@@ -694,70 +597,15 @@ object Config {
 
   implicit private val appDiskConfigReader: ValueReader[GalaxyDiskConfig] = ValueReader.relative { config =>
     GalaxyDiskConfig(
-      config.as[String]("nfsPersistenceName"),
       config.as[DiskSize]("nfsMinimumDiskSizeGB"),
-      config.as[String]("postgresPersistenceName"),
       config.as[String]("postgresDiskNameSuffix"),
       config.as[DiskSize]("postgresDiskSizeGB"),
       config.as[BlockSize]("postgresDiskBlockSize")
     )
   }
 
-  implicit private val cromwellAppConfigReader: ValueReader[CromwellAppConfig] = ValueReader.relative { config =>
-    CromwellAppConfig(
-      chartName = config.as[ChartName]("chartName"),
-      chartVersion = config.as[ChartVersion]("chartVersion"),
-      namespaceNameSuffix = config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
-      releaseNameSuffix = config.as[ReleaseNameSuffix]("releaseNameSuffix"),
-      services = config.as[List[ServiceConfig]]("services"),
-      serviceAccountName = config.as[ServiceAccountName]("serviceAccountName"),
-      dbPassword = config.as[DbPassword]("dbPassword"),
-      enabled = config.as[Boolean]("enabled"),
-      backend = config.as[CromwellBackendName]("backend")
-    )
-  }
-
-  implicit private val customAppConfigReader: ValueReader[CustomAppConfig] = ValueReader.relative { config =>
-    CustomAppConfig(
-      config.as[ChartName]("chartName"),
-      config.as[ChartVersion]("chartVersion"),
-      config.as[ReleaseNameSuffix]("releaseNameSuffix"),
-      config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
-      config.as[ServiceAccountName]("serviceAccountName"),
-      config.as[CustomApplicationAllowListConfig]("customApplicationAllowList"),
-      config.as[Boolean]("enabled")
-    )
-  }
-
-  implicit private val containerRegistryConfigReader: ValueReader[ContainerRegistryCredentials] = ValueReader.relative {
-    config =>
-      ContainerRegistryCredentials(
-        config.as[ContainerRegistryUsername]("sasRegistryUsername"),
-        config.as[ContainerRegistryPassword]("sasRegistryPassword")
-      )
-  }
-
-  implicit private val aouAppConfigReader: ValueReader[AllowedAppConfig] = ValueReader.relative { config =>
-    AllowedAppConfig(
-      config.as[ChartName]("chartName"),
-      config.as[ChartVersion]("rstudioChartVersion"),
-      config.as[ChartVersion]("sasChartVersion"),
-      config.as[NamespaceNameSuffix]("namespaceNameSuffix"),
-      config.as[ReleaseNameSuffix]("releaseNameSuffix"),
-      config.as[List[ServiceConfig]]("services"),
-      config.as[ServiceAccountName]("serviceAccountName"),
-      config.as[ContainerRegistryCredentials]("sasContainerRegistry"),
-      config.as[Int]("numOfReplicas")
-    )
-  }
-
-  implicit private val releaseNameReader: ValueReader[Release] = stringValueReader.map(Release)
-  implicit private val namespaceNameReader: ValueReader[NamespaceName] = stringValueReader.map(NamespaceName)
   implicit private val chartNameReader: ValueReader[ChartName] = stringValueReader.map(ChartName)
   implicit private val chartVersionReader: ValueReader[ChartVersion] = stringValueReader.map(ChartVersion)
-  implicit private val kubernetesServiceAccountReader: ValueReader[ServiceAccountName] =
-    stringValueReader.map(ServiceAccountName)
-  implicit private val valueConfigReader: ValueReader[ValueConfig] = stringValueReader.map(ValueConfig)
 
   implicit private val serviceReader: ValueReader[ServiceConfig] = ValueReader.relative { config =>
     ServiceConfig(
@@ -767,10 +615,6 @@ object Config {
     )
   }
 
-  implicit private val locationValueReader: ValueReader[Location] = stringValueReader.map(Location)
-  implicit private val numNodesValueReader: ValueReader[NumNodes] = intValueReader.map(NumNodes)
-  implicit private val autoscalingMinValueReader: ValueReader[AutoscalingMin] = intValueReader.map(AutoscalingMin)
-  implicit private val autoscalingMaxValueReader: ValueReader[AutoscalingMax] = intValueReader.map(AutoscalingMax)
   implicit private val serviceNameValueReader: ValueReader[ServiceName] = stringValueReader.map(s =>
     KubernetesName
       .withValidation(s, ServiceName)
@@ -778,21 +622,11 @@ object Config {
   )
   implicit private val serviceKindValueReader: ValueReader[KubernetesServiceKindName] =
     stringValueReader.map(KubernetesServiceKindName.apply)
-  implicit private val kubernetesClusterVersionReader: ValueReader[KubernetesClusterVersion] =
-    stringValueReader.map(KubernetesClusterVersion)
   implicit private val servicePathReader: ValueReader[ServicePath] =
     stringValueReader.map(ServicePath)
 
-  val gkeClusterConfig = config.as[KubernetesClusterConfig]("gke.cluster")
-  val gkeDefaultNodepoolConfig = config.as[DefaultNodepoolConfig]("gke.defaultNodepool")
-  val gkeGalaxyNodepoolConfig = config.as[GalaxyNodepoolConfig]("gke.galaxyNodepool")
-  val gkeIngressConfig = config.as[KubernetesIngressConfig]("gke.ingress")
-  val gkeGalaxyAppConfig = config.as[GalaxyAppConfig]("gke.galaxyApp")
-  val gkeCromwellAppConfig = config.as[CromwellAppConfig]("gke.cromwellApp")
-  val gkeCustomAppConfig = config.as[CustomAppConfig]("gke.customApp")
-  val gkeAllowedAppConfig = config.as[AllowedAppConfig]("gke.allowedApp")
-  val gkeNodepoolConfig = NodepoolConfig(gkeDefaultNodepoolConfig, gkeGalaxyNodepoolConfig)
-  val gkeGalaxyDiskConfig = config.as[GalaxyDiskConfig]("gke.galaxyDisk")
+  val galaxyAppConfig = config.as[GalaxyAppConfig]("galaxyApp")
+  val galaxyDiskConfig = config.as[GalaxyDiskConfig]("galaxyDisk")
 
   implicit private val leoPubsubMessageSubscriberConfigReader: ValueReader[LeoPubsubMessageSubscriberConfig] =
     ValueReader.relative { config =>
@@ -800,28 +634,18 @@ object Config {
         config.getInt("concurrency"),
         config.as[FiniteDuration]("timeout"),
         config.as[PersistentDiskMonitorConfig]("persistent-disk-monitor"),
-        gkeGalaxyDiskConfig,
-        config.as[FiniteDuration]("gke-cluster-creation-polling-initial-delay")
+        galaxyDiskConfig
       )
     }
 
   val leoKubernetesConfig = LeoKubernetesConfig(
-    gkeClusterConfig,
-    gkeNodepoolConfig,
-    gkeIngressConfig,
-    gkeGalaxyAppConfig,
-    gkeGalaxyDiskConfig,
+    galaxyAppConfig,
+    galaxyDiskConfig,
     ConfigReader.appConfig.persistentDisk,
-    gkeCromwellAppConfig,
-    gkeCustomAppConfig,
-    gkeAllowedAppConfig
+    galaxyVmConfig
   )
 
-  val appServiceConfig = AppServiceConfig(
-    config.getBoolean("app-service.enable-custom-app-check"),
-    config.getBoolean("app-service.enable-sas-app"),
-    leoKubernetesConfig
-  )
+  val appServiceConfig = AppServiceConfig(leoKubernetesConfig)
   val pubsubConfig = config.as[PubsubConfig]("pubsub")
   val topic = ProjectTopicName.of(pubsubConfig.pubsubGoogleProject.value, pubsubConfig.topicName)
 
@@ -898,37 +722,13 @@ object Config {
   val leoPubsubMessageSubscriberConfig = config.as[LeoPubsubMessageSubscriberConfig]("pubsub.subscriber")
   val asyncTaskProcessorConfig = config.as[AsyncTaskProcessor.Config]("async-task-processor")
 
-  implicit private val appMonitorConfigReader: ValueReader[AppMonitorConfig] = ValueReader.relative { config =>
-    AppMonitorConfig(
-      config.as[PollMonitorConfig]("createNodepool"),
-      config.as[PollMonitorConfig]("deleteNodepool"),
-      config.as[PollMonitorConfig]("createCluster"),
-      config.as[PollMonitorConfig]("deleteCluster"),
-      config.as[PollMonitorConfig]("createIngress"),
-      config.as[InterruptablePollMonitorConfig]("createApp"),
-      config.as[PollMonitorConfig]("deleteApp"),
-      config.as[PollMonitorConfig]("scalingUpNodepool"),
-      config.as[PollMonitorConfig]("scalingDownNodepool"),
-      config.as[InterruptablePollMonitorConfig]("startApp"),
-      config.as[PollMonitorConfig]("appLiveness")
-    )
-  }
-
-  val appMonitorConfig = config.as[AppMonitorConfig]("pubsub.kubernetes-monitor")
-
-  val gkeInterpConfig =
-    GKEInterpreterConfig(
+  val galaxyVmInterpConfig =
+    GalaxyVmInterpreterConfig(
       applicationConfig.leoUrlBase,
       vpcConfig.networkTag,
-      org.broadinstitute.dsde.workbench.leonardo.http.ConfigReader.appConfig.terraAppSetupChart,
-      gkeIngressConfig,
-      gkeCromwellAppConfig,
-      gkeCustomAppConfig,
-      gkeAllowedAppConfig,
-      appMonitorConfig,
-      gkeClusterConfig,
-      proxyConfig,
-      gkeGalaxyDiskConfig,
+      config.as[InterruptablePollMonitorConfig]("pubsub.app-monitor.createApp"),
+      ConfigReader.appConfig.persistentDisk.defaultZone,
+      galaxyDiskConfig,
       galaxyVmConfig
     )
 }

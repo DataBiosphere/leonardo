@@ -21,8 +21,6 @@ object Dependencies {
   val workbenchOpenTelemetryV = s"0.10-$workbenchLibsHash"
   val workbenchOauth2V = s"0.12-$workbenchLibsHash"
 
-  val helmScalaSdkV = "0.0.9.1"
-
   val excludeAkkaHttp = ExclusionRule(organization = "com.typesafe.akka", name = s"akka-http_${scalaV}")
   val excludeAkkaStream = ExclusionRule(organization = "com.typesafe.akka", name = s"akka-stream_${scalaV}")
   val excludeGuava = ExclusionRule(organization = "com.google.guava", name = "guava")
@@ -96,9 +94,6 @@ object Dependencies {
 
   val workbenchOpenTelemetryTest: ModuleID = "org.broadinstitute.dsde.workbench" %% "workbench-opentelemetry" % workbenchOpenTelemetryV % Test classifier "tests" excludeAll (excludeGuava)
 
-  val helmScalaSdk: ModuleID = "org.broadinstitute.dsp" %% "helm-scala-sdk" % helmScalaSdkV
-  val helmScalaSdkTest: ModuleID = "org.broadinstitute.dsp" %% "helm-scala-sdk" % helmScalaSdkV % Test classifier "tests"
-
   val slick: ModuleID =           "com.typesafe.slick"  %% "slick"                % slickV excludeAll (excludeTypesafeConfig, excludeReactiveStream)
   val hikariCP: ModuleID =        "com.typesafe.slick"  %% "slick-hikaricp"       % slickV excludeAll (excludeSlf4j)
   val mysql: ModuleID =           "mysql"               % "mysql-connector-java"  % "8.0.32"
@@ -137,8 +132,6 @@ object Dependencies {
     workbenchGoogle2Test,
     workbenchOpenTelemetry,
     workbenchOpenTelemetryTest,
-    helmScalaSdk,
-    helmScalaSdkTest,
     "net.logstash.logback" % "logstash-logback-encoder" % "7.4", // for structured logging in logback
     "dev.optics" %%  "monocle-core"  % monocleV,
     "dev.optics" %%  "monocle-macro" % monocleV,

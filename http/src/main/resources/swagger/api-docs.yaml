@@ -2216,15 +2216,7 @@ components:
     AppType:
       type: string
       enum:
-        - CROMWELL
-        - CUSTOM
         - GALAXY
-        - ALLOWED
-    AllowedChartName:
-      type: string
-      enum:
-        - rstudio
-        - sas
     AppStatus:
       type: string
       enum:
@@ -3232,8 +3224,6 @@ components:
           $ref: '#/components/schemas/PersistentDiskRequest'
         appType:
           $ref: '#/components/schemas/AppType'
-        allowedChartName:
-          $ref: '#/components/schemas/AllowedChartName'
         accessScope:
           $ref: '#/components/schemas/AppAccessScope'
         kubernetesRuntimeConfig:
@@ -3244,14 +3234,6 @@ components:
         customEnvironmentVariables:
           type: object
           description: Optional environment variables to be set on the app
-        descriptorPath:
-          type: string
-          description: URL path to an app descriptor file. Only used if appType is CUSTOM.
-        extraArgs:
-          type: array
-          items:
-            type: string
-          description: Extra arguments to pass to the application. Only used if appType is CUSTOM.
         workspaceId:
           type: string
           description: Optional id of workspace. Every app must have a workspaceId, but this is not required for backwards-compatibility.
@@ -3452,7 +3434,7 @@ components:
           example: n1-standard-1
         autoscalingEnabled:
           type: boolean
-          description: whether or not the nodes autoscale up and down for this app. This is always `true` for ALLOWED apps.
+          description: whether or not the nodes autoscale up and down for this app.
 
     PersistentDiskRequest:
       description: configuration to create a disk

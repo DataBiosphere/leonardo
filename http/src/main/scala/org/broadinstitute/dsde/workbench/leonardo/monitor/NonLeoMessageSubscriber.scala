@@ -2,17 +2,12 @@ package org.broadinstitute.dsde.workbench.leonardo
 package monitor
 
 import cats.effect.Async
-import cats.effect.std.Queue
 import cats.mtl.Ask
 import cats.syntax.all._
 import fs2.Stream
 import io.circe.{Decoder, DecodingFailure, Encoder}
-import org.broadinstitute.dsde.workbench.google2.JsonCodec.traceIdDecoder
 import org.broadinstitute.dsde.workbench.google2.{DeviceName, GoogleComputeService, ZoneName}
-import org.broadinstitute.dsde.workbench.leonardo.AsyncTaskProcessor.{Task, TaskMetricsTags}
-import org.broadinstitute.dsde.workbench.leonardo.ErrorAction.DeleteNodepool
 import org.broadinstitute.dsde.workbench.leonardo.JsonCodec._
-import org.broadinstitute.dsde.workbench.leonardo.dao.sam.SamService
 import org.broadinstitute.dsde.workbench.leonardo.dao.{SamDAO, UserSubjectId}
 import org.broadinstitute.dsde.workbench.leonardo.db._
 import org.broadinstitute.dsde.workbench.leonardo.http.{ctxConversion, dbioToIO}
@@ -20,12 +15,9 @@ import org.broadinstitute.dsde.workbench.leonardo.model.LeoAuthProvider
 import org.broadinstitute.dsde.workbench.leonardo.monitor.NonLeoMessage.{
   CryptoMining,
   CryptoMiningAbuseEvent,
-  CryptoMiningScc,
-  DeleteKubernetesClusterMessage,
-  DeleteNodepoolMessage
+  CryptoMiningScc
 }
 import org.broadinstitute.dsde.workbench.leonardo.monitor.NonLeoMessageSubscriber.cryptominingUserMessageEncoder
-import org.broadinstitute.dsde.workbench.leonardo.util.{DeleteClusterParams, DeleteNodepoolParams, GKEAlgebra}
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
 import org.broadinstitute.dsde.workbench.openTelemetry.OpenTelemetryMetrics
@@ -40,14 +32,11 @@ import scala.concurrent.ExecutionContext.Implicits.global
  * But rather from cron jobs, or cloud logging sink (triggered from crypto-mining activity)
  */
 class NonLeoMessageSubscriber[F[_]](config: NonLeoMessageSubscriberConfig,
-                                    gkeAlg: GKEAlgebra[F],
                                     computeService: GoogleComputeService[F],
                                     samDao: SamDAO[F],
                                     authProvider: LeoAuthProvider[F],
                                     subscriber: CloudSubscriber[F, NonLeoMessage],
-                                    publisher: CloudPublisher[F],
-                                    asyncTasks: Queue[F, Task[F]],
-                                    samService: SamService[F]
+                                    publisher: CloudPublisher[F]
 )(implicit
   logger: StructuredLogger[F],
   F: Async[F],
@@ -77,37 +66,10 @@ class NonLeoMessageSubscriber[F[_]](config: NonLeoMessageSubscriberConfig,
   private[monitor] def messageResponder(
     message: NonLeoMessage
   )(implicit traceId: Ask[F, AppContext]): F[Unit] = message match {
-    case m: NonLeoMessage.DeleteKubernetesClusterMessage => handleDeleteKubernetesClusterMessage(m)
-    case m: NonLeoMessage.CryptoMining                   => handleCryptoMiningMessage(m)
-    case m: NonLeoMessage.DeleteNodepoolMessage          => handleDeleteNodepoolMessage(m)
-    case m: NonLeoMessage.CryptoMiningScc                => handleCryptoMiningMessageScc(m)
-    case m: NonLeoMessage.CryptoMiningAbuseEvent         => handleCryptoMiningAbuseEventMessage(m)
+    case m: NonLeoMessage.CryptoMining           => handleCryptoMiningMessage(m)
+    case m: NonLeoMessage.CryptoMiningScc        => handleCryptoMiningMessageScc(m)
+    case m: NonLeoMessage.CryptoMiningAbuseEvent => handleCryptoMiningAbuseEventMessage(m)
   }
-
-  private[monitor] def handleDeleteKubernetesClusterMessage(msg: DeleteKubernetesClusterMessage)(implicit
-    ev: Ask[F, AppContext]
-  ): F[Unit] =
-    for {
-      ctx <- ev.ask
-      clusterId = msg.clusterId
-      _ <- logger.info(ctx.loggingCtx)(
-        s"Beginning to delete kubernetes cluster ${clusterId} in project ${msg.project} from NonLeoMessageSubscriber"
-      )
-      _ <- kubernetesClusterQuery.markPendingDeletion(clusterId).transaction
-      _ <- gkeAlg
-        // TODO: Should we retry failures and with what RetryConfig? If all retries fail, send an alert?
-        .deleteAndPollCluster(DeleteClusterParams(msg.clusterId, msg.project))
-        .onError { case e =>
-          for {
-            _ <- logger.error(ctx.loggingCtx, e)(
-              s"An error occurred during clean-up of cluster ${clusterId} in project ${msg.project}."
-            )
-            _ <- kubernetesClusterQuery.updateStatus(clusterId, KubernetesClusterStatus.Error).transaction
-            // TODO: Create a KUBERNETES_CLUSTER_ERROR table to log the error message?
-            // TODO: Need mark the nodepool(s) as Error'ed too?
-          } yield ()
-        }
-    } yield ()
 
   private[monitor] def handleCryptoMiningMessageScc(
     msg: NonLeoMessage.CryptoMiningScc
@@ -216,42 +178,9 @@ class NonLeoMessageSubscriber[F[_]](config: NonLeoMessageSubscriberConfig,
       }
     } yield ()
 
-  private[monitor] def handleDeleteNodepoolMessage(
-    msg: DeleteNodepoolMessage
-  )(implicit ev: Ask[F, AppContext]): F[Unit] =
-    for {
-      ctx <- ev.ask
-      task = for {
-        _ <- gkeAlg.deleteAndPollNodepool(DeleteNodepoolParams(msg.nodepoolId, msg.googleProject))
-        apps <- appQuery.getNonDeletedAppsByNodepool(msg.nodepoolId).transaction
-        // Delete kubernetes-app Sam resources
-        _ <- apps.traverse { app =>
-          samService
-            .getPetServiceAccountToken(app.creator, msg.googleProject)
-            .flatMap(petToken => samService.deleteResource(petToken, app.samResourceId))
-        }
-      } yield ()
-
-      _ <- asyncTasks.offer(
-        Task(
-          ctx.traceId,
-          task,
-          Some(logError(s"${msg.nodepoolId}/${msg.googleProject}", DeleteNodepool.toString)),
-          ctx.now,
-          TaskMetricsTags("deleteNodepool", None, None, CloudProvider.Gcp)
-        )
-      )
-    } yield ()
-
-  private def logError(resourceAndProject: String, action: String): Throwable => F[Unit] =
-    t => logger.error(t)(s"Error in async task for resourceId/googleProject: ${resourceAndProject} | action: ${action}")
-
 }
 
 object NonLeoMessageSubscriber {
-  implicit val deleteKubernetesClusterDecoder: Decoder[DeleteKubernetesClusterMessage] =
-    Decoder.forProduct2("clusterId", "project")(DeleteKubernetesClusterMessage.apply)
-
   implicit val googleLabelsDecoder: Decoder[GoogleLabels] =
     Decoder.forProduct2("instance_id", "zone")(GoogleLabels.apply)
   implicit val googleResourceDecoder: Decoder[GoogleResource] = Decoder.forProduct1("labels")(GoogleResource.apply)
@@ -336,12 +265,9 @@ object NonLeoMessageSubscriber {
     } yield CryptoMiningAbuseEvent(eventDetails.detectionType, resource, googleProject)
   }
 
-  implicit val deleteNodepoolDecoder: Decoder[DeleteNodepoolMessage] =
-    Decoder.forProduct3("nodepoolId", "googleProject", "traceId")(DeleteNodepoolMessage.apply)
-
   implicit val nonLeoMessageDecoder: Decoder[NonLeoMessage] = Decoder.instance { x =>
-    deleteKubernetesClusterDecoder.tryDecode(x) orElse (cryptoMiningDecoder.tryDecode(x)) orElse (deleteNodepoolDecoder
-      .tryDecode(x)) orElse (cryptoMiningAbuseEventDecoder.tryDecode(x)) orElse (cryptoMiningSccDecoder.tryDecode(x))
+    cryptoMiningDecoder.tryDecode(x) orElse (cryptoMiningAbuseEventDecoder.tryDecode(x)) orElse (cryptoMiningSccDecoder
+      .tryDecode(x))
   }
 
   implicit val userSubjectIdEncoder: Encoder[UserSubjectId] = Encoder.encodeString.contramap(_.asString)
@@ -353,10 +279,6 @@ sealed abstract class NonLeoMessage extends Product with Serializable {
   def messageType: String
 }
 object NonLeoMessage {
-  final case class DeleteKubernetesClusterMessage(clusterId: KubernetesClusterLeoId, project: GoogleProject)
-      extends NonLeoMessage {
-    val messageType: String = "deleteKubernetesCluster"
-  }
   // Cryptoming messages generated from our custom cryptomining detector
   final case class CryptoMining(textPayload: String, resource: GoogleResource, googleProject: GoogleProject)
       extends NonLeoMessage {
@@ -370,12 +292,6 @@ object NonLeoMessage {
   final case class CryptoMiningAbuseEvent(detectionType: String, resource: GoogleResource, googleProject: GoogleProject)
       extends NonLeoMessage {
     val messageType: String = "crypto-mining-abuse-event"
-  }
-  final case class DeleteNodepoolMessage(nodepoolId: NodepoolLeoId,
-                                         googleProject: GoogleProject,
-                                         traceId: Option[TraceId]
-  ) extends NonLeoMessage {
-    val messageType: String = "deleteNodepool"
   }
 }
 final case class GoogleResource(labels: GoogleLabels)

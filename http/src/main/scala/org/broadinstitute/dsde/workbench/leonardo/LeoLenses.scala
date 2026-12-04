@@ -114,11 +114,6 @@ object LeoLenses {
 
   val appToDisk: Lens[App, Option[PersistentDisk]] = GenLens[App](_.appResources.disk)
 
-  val kubernetesClusterToDestroyedDate: Lens[KubernetesCluster, Option[Instant]] =
-    GenLens[KubernetesCluster](_.auditInfo.destroyedDate)
-
-  val nodepoolToDestroyedDate: Lens[Nodepool, Option[Instant]] = GenLens[Nodepool](_.auditInfo.destroyedDate)
-
   val dataprocRegion: Optional[RuntimeConfig, RegionName] = Optional[RuntimeConfig, RegionName] {
     case x: RuntimeConfig.DataprocConfig => Some(x.region)
     case _                               => None

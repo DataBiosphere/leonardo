@@ -2,7 +2,7 @@ package org.broadinstitute.dsde.workbench.leonardo.db
 
 import cats.effect.IO
 import cats.implicits._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData.{makeApp, makeKubeCluster, makeNodepool}
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{makeApp, makeCloudContext}
 import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.dummyDate
 import org.scalatest.flatspec.AnyFlatSpecLike
 import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.api._
@@ -13,10 +13,9 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 class AppUsageComponentSpec extends AnyFlatSpecLike with TestComponent {
   it should "save, get" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
-    val app = makeApp(1, savedNodepool1.id)
+    val app = makeApp(1, cloudContext1)
     val savedApp = app.save()
 
     val test = for {
@@ -50,10 +49,9 @@ class AppUsageComponentSpec extends AnyFlatSpecLike with TestComponent {
   }
 
   it should "recordStop even if there are multiple rows of unresolved startTime for the same app" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
-    val app = makeApp(1, savedNodepool1.id)
+    val app = makeApp(1, cloudContext1)
     val savedApp = app.save()
 
     def persistStartTime(startTime: Instant) =
@@ -81,10 +79,9 @@ class AppUsageComponentSpec extends AnyFlatSpecLike with TestComponent {
   }
 
   it should "prevent race condition between 2 recordStart requests" in isolatedDbTest {
-    val savedCluster1 = makeKubeCluster(1).save()
-    val savedNodepool1 = makeNodepool(1, savedCluster1.id).save()
+    val cloudContext1 = makeCloudContext(1)
 
-    val app = makeApp(1, savedNodepool1.id)
+    val app = makeApp(1, cloudContext1)
     val savedApp = app.save()
 
     val test = for {

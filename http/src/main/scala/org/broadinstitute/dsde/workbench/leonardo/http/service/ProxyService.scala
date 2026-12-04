@@ -25,8 +25,8 @@ import org.broadinstitute.dsde.workbench.leonardo.dao.HostStatus._
 import org.broadinstitute.dsde.workbench.leonardo.dao.google.GoogleOAuth2Service
 import org.broadinstitute.dsde.workbench.leonardo.dao.sam.{SamService, SamUtils}
 import org.broadinstitute.dsde.workbench.leonardo.dao.{HostStatus, JupyterDAO, Proxy, SamDAO, TerminalName}
-import org.broadinstitute.dsde.workbench.leonardo.db.{appQuery, clusterQuery, DbReference, KubernetesServiceDbQueries}
-import org.broadinstitute.dsde.workbench.leonardo.dns.{KubernetesDnsCache, ProxyResolver, RuntimeDnsCache}
+import org.broadinstitute.dsde.workbench.leonardo.db.{appQuery, clusterQuery, DbReference}
+import org.broadinstitute.dsde.workbench.leonardo.dns.{AppDnsCache, ProxyResolver, RuntimeDnsCache}
 import org.broadinstitute.dsde.workbench.leonardo.http.service.ProxyService._
 import org.broadinstitute.dsde.workbench.leonardo.http.service.SamResourceCacheKey.{AppCacheKey, RuntimeCacheKey}
 import org.broadinstitute.dsde.workbench.leonardo.model._
@@ -86,7 +86,7 @@ class ProxyService(
   proxyConfig: ProxyConfig,
   jupyterDAO: JupyterDAO[IO],
   runtimeDnsCache: RuntimeDnsCache[IO],
-  kubernetesDnsCache: KubernetesDnsCache[IO],
+  appDnsCache: AppDnsCache[IO],
   authProvider: LeoAuthProvider[IO],
   dateAccessUpdaterQueue: Queue[IO, UpdateDateAccessedMessage],
   googleOauth2Service: GoogleOAuth2Service[IO],
@@ -174,17 +174,17 @@ class ProxyService(
         case RuntimeCacheKey(cloudContext, name) =>
           clusterQuery.getActiveClusterInternalIdByName(cloudContext, name).map(_.map(_.resourceId)).transaction
         case AppCacheKey(cloudContext, name, _) =>
-          KubernetesServiceDbQueries
+          appQuery
             .getActiveFullAppByName(cloudContext, name)
-            .map(_.map(_.app.samResourceId.resourceId))
+            .map(_.map(_.samResourceId.resourceId))
             .transaction
       }
       appAccessScope <- samResourceCacheKey match {
         case RuntimeCacheKey(_, _) => IO(None) // Runtimes do not have an AppAccessScope field
         case AppCacheKey(cloudContext, name, _) =>
-          KubernetesServiceDbQueries
+          appQuery
             .getActiveFullAppByName(cloudContext, name)
-            .map(_.map(_.app.appAccessScope))
+            .map(_.map(_.appAccessScope))
             .transaction
       }
     } yield (resourceId, appAccessScope.flatten)
@@ -380,7 +380,7 @@ class ProxyService(
     Proxy.getRuntimeTargetHost[IO](runtimeDnsCache, cloudContext, runtimeName)
 
   private[service] def getAppTargetHost(cloudContext: CloudContext, appName: AppName): IO[HostStatus] =
-    Proxy.getAppTargetHost[IO](kubernetesDnsCache, cloudContext, appName)
+    Proxy.getAppTargetHost[IO](appDnsCache, cloudContext, appName)
 
   private def proxyInternal(hostContext: HostContext, request: HttpRequest)(implicit
     ev: Ask[IO, AppContext]

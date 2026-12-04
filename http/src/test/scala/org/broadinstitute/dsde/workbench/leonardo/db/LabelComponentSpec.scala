@@ -4,7 +4,7 @@ package db
 
 import cats.effect.IO
 import org.broadinstitute.dsde.workbench.leonardo.CommonTestData._
-import org.broadinstitute.dsde.workbench.leonardo.KubernetesTestData._
+import org.broadinstitute.dsde.workbench.leonardo.AppTestData._
 import org.broadinstitute.dsde.workbench.leonardo.db.{labelQuery, LabelResourceType, TestComponent}
 
 import scala.concurrent.ExecutionContext.Implicits.global
@@ -67,9 +67,7 @@ class LabelComponentSpec extends AnyFlatSpecLike with TestComponent with GcsPath
       case LabelResourceType.PersistentDisk => makePersistentDisk(None).save().map(_.id.value)
       case LabelResourceType.App =>
         for {
-          clusterId <- IO(makeKubeCluster(index).save()).map(_.id)
-          nodepoolId <- IO(makeNodepool(index, clusterId).save()).map(_.id)
-          appId <- IO(makeApp(index, nodepoolId).save()).map(_.id)
+          appId <- IO(makeApp(index).save()).map(_.id)
         } yield appId.id
     }
 }

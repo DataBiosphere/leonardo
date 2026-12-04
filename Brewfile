@@ -18,7 +18,6 @@ brew "sdkman-cli"
 brew "mysql-client"
 
 
-brew "go"
 
 ################
 #

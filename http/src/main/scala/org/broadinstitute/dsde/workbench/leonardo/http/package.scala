@@ -77,9 +77,9 @@ package object http {
       _ <- Stream.emits(data).through(Files[F].writeAll(fs2.io.file.Path.fromNioPath(path))).compile.drain
     } yield path
 
-  // This hostname is used by the ProxyService and also needs to be specified in the Galaxy ingress resource
-  def kubernetesProxyHost(cluster: KubernetesCluster, proxyDomain: String): Host = {
-    val prefix = Math.abs(cluster.getClusterId.toString.hashCode).toString
+  // Hostname that the ProxyService maps to the app VM's IP
+  def appProxyHost(cloudContext: CloudContext, appName: AppName, proxyDomain: String): Host = {
+    val prefix = Math.abs(s"${cloudContext.asStringWithProvider}/${appName.value}".hashCode).toString
     Host(prefix + proxyDomain)
   }
 

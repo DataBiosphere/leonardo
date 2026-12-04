@@ -13,16 +13,11 @@ import org.broadinstitute.dsde.workbench.google2.{
   SubnetworkName,
   ZoneName
 }
-import org.broadinstitute.dsde.workbench.google2.GKEModels.{KubernetesClusterName, NodepoolName}
-import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{
-  NamespaceName,
-  ServiceAccountName,
-  ServiceName
-}
+import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.{NamespaceName, ServiceName}
 import org.broadinstitute.dsde.workbench.model.{IP, TraceId, WorkbenchEmail}
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId._
 import org.broadinstitute.dsde.workbench.model.google.{parseGcsPath, GcsBucketName, GcsPath, GoogleProject}
-import org.broadinstitute.dsp.Release
+import org.broadinstitute.dsde.workbench.leonardo.Release
 import org.http4s.Uri
 import slick.jdbc.{MySQLProfile, SetParameter}
 import slick.jdbc.MySQLProfile.api._
@@ -185,15 +180,6 @@ private[leonardo] object LeoProfile extends MySQLProfile {
       )
 
     // Kubernetes column implicits
-    implicit val kubernetesClusterLeoIdColumnType: BaseColumnType[KubernetesClusterLeoId] =
-      MappedColumnType.base[KubernetesClusterLeoId, Long](_.id, KubernetesClusterLeoId.apply)
-    implicit val kubernetesStatusColumnType: BaseColumnType[KubernetesClusterStatus] =
-      MappedColumnType.base[KubernetesClusterStatus, String](
-        _.toString,
-        s => KubernetesClusterStatus.stringToObject.getOrElse(s, throw new Exception(s"invalid cluster status ${s}"))
-      )
-    implicit val kubernetesClusterNameColumnType: BaseColumnType[KubernetesClusterName] =
-      MappedColumnType.base[KubernetesClusterName, String](_.value, KubernetesClusterName.apply)
     implicit val regionNameColumnType: BaseColumnType[RegionName] =
       MappedColumnType.base[RegionName, String](_.value, RegionName.apply)
     implicit val locationColumnType: BaseColumnType[Location] =
@@ -210,24 +196,6 @@ private[leonardo] object LeoProfile extends MySQLProfile {
 
     implicit val namespaceNameColumnType: BaseColumnType[NamespaceName] =
       MappedColumnType.base[NamespaceName, String](_.value, NamespaceName.apply)
-    implicit val kubernetesServiceAccountColumnType: BaseColumnType[ServiceAccountName] =
-      MappedColumnType.base[ServiceAccountName, String](_.value, ServiceAccountName.apply)
-
-    implicit val nodepoolIdColumnType: BaseColumnType[NodepoolLeoId] =
-      MappedColumnType.base[NodepoolLeoId, Long](_.id, NodepoolLeoId.apply)
-    implicit val nodepoolNameColumnType: BaseColumnType[NodepoolName] =
-      MappedColumnType.base[NodepoolName, String](_.value, NodepoolName.apply)
-    implicit val numNodesColumnType: BaseColumnType[NumNodes] =
-      MappedColumnType.base[NumNodes, Int](_.amount, NumNodes.apply)
-    implicit val autoscalingMinColumnType: BaseColumnType[AutoscalingMin] =
-      MappedColumnType.base[AutoscalingMin, Int](_.amount, AutoscalingMin.apply)
-    implicit val autoscalingMaxColumnType: BaseColumnType[AutoscalingMax] =
-      MappedColumnType.base[AutoscalingMax, Int](_.amount, AutoscalingMax.apply)
-    implicit val nodepoolStatusColumnType: BaseColumnType[NodepoolStatus] =
-      MappedColumnType.base[NodepoolStatus, String](
-        _.toString,
-        s => NodepoolStatus.stringToObject.getOrElse(s, throw ColumnDecodingException(s"invalid nodepool status ${s}"))
-      )
 
     implicit val appIdColumnType: BaseColumnType[AppId] =
       MappedColumnType.base[AppId, Long](_.id, AppId.apply)
