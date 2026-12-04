@@ -80,6 +80,9 @@ class AppTable(tag: Tag) extends Table[AppRecord](tag, "APP") {
   def memory = column[Option[Int]]("memory")
   def ephemeralStorage = column[Option[Int]]("ephemeralStorage")
   def bucketNameToMount = column[Option[GcsBucketName]]("bucketNameToMount")
+  // Not part of AppRecord (its tuple is at the 22-element limit); written by save and read by queries directly.
+  def cloudProvider = column[Option[CloudProvider]]("cloudProvider", O.Length(50))
+  def cloudContextDb = column[Option[CloudContextDb]]("cloudContext", O.Length(254))
 
   def * =
     (
@@ -316,6 +319,9 @@ object appQuery extends TableQuery(new AppTable(_)) {
         saveApp.app.bucketNameToMount
       )
       appId <- appQuery returning appQuery.map(_.id) += record
+      _ <- getByIdQuery(appId)
+        .map(a => (a.cloudProvider, a.cloudContextDb))
+        .update((Some(cluster.cloudContext.cloudProvider), Some(cluster.cloudContext.asCloudContextDb)))
       _ <- labelQuery.saveAllForResource(appId.id, LabelResourceType.App, saveApp.app.labels)
       services <- serviceQuery.saveAllForApp(appId, saveApp.app.appResources.services)
     } yield saveApp.app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services, ksaOpt))
@@ -362,11 +368,10 @@ object appQuery extends TableQuery(new AppTable(_)) {
   def updateDateAccessed(appName: AppName, cloudContext: CloudContext, now: Instant): DBIO[Int] =
     sql"""
             UPDATE APP
-            JOIN NODEPOOL ON APP.nodepoolId = NODEPOOL.id
-            JOIN KUBERNETES_CLUSTER ON KUBERNETES_CLUSTER.id = NODEPOOL.clusterId
             SET APP.dateAccessed = ${now}
             where APP.appName = ${appName.value} AND
-                  KUBERNETES_CLUSTER.cloudContext = ${cloudContext.asCloudContextDb.value} AND
+                  APP.cloudProvider = ${cloudContext.cloudProvider.asString} AND
+                  APP.cloudContext = ${cloudContext.asCloudContextDb.value} AND
                   APP.destroyedDate = ${dummyDate} AND
                   APP.status != 'DELETED'
          """.asUpdate
@@ -459,6 +464,17 @@ object appQuery extends TableQuery(new AppTable(_)) {
     appQuery
       .filter(_.status =!= (AppStatus.Deleted: AppStatus))
       .filter(_.destroyedDate === dummyDate)
+
+  private[db] def filterByCloudContext(query: Query[AppTable, AppRecord, Seq],
+                                       cloudContext: Option[CloudContext]
+  ): Query[AppTable, AppRecord, Seq] =
+    cloudContext match {
+      case Some(context) =>
+        query
+          .filter(_.cloudProvider === (context.cloudProvider: CloudProvider))
+          .filter(_.cloudContextDb === context.asCloudContextDb)
+      case None => query
+    }
 
   private[db] def filterByWorkspaceIdAndCreator(query: Query[AppTable, AppRecord, Seq],
                                                 workspaceId: Option[WorkspaceId],
