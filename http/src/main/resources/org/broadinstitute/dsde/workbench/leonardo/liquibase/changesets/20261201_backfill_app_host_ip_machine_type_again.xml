@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog logicalFilePath="leonardo" xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd">
+    <changeSet logicalFilePath="leonardo" author="lbaldo" id="lbaldo_20261201_backfill_app_host_ip_machine_type_again">
+        <!-- Fills apps that were created or installed by Leo versions that wrote these values only to the placeholder rows. -->
+        <sql>
+            UPDATE APP a
+            JOIN NODEPOOL np ON a.nodepoolId = np.id
+            JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
+            SET a.hostIp = COALESCE(a.hostIp, kc.loadBalancerIp), a.machineType = COALESCE(a.machineType, np.machineType)
+            WHERE a.hostIp IS NULL OR a.machineType IS NULL
+        </sql>
+    </changeSet>
+</databaseChangeLog>

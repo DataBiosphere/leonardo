@@ -125,14 +125,13 @@ class GalaxyVmInterpreterSpec extends AnyFlatSpecLike with TestComponent with Le
           DeleteAppParams(app.id, GoogleProject(app.cloudContext.asString), app.appName, false)
         )
       }
-      statuses <- sql"""SELECT np.status, kc.status FROM NODEPOOL np
-                         JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id""".as[(String, String)].transaction
-    } yield statuses shouldBe Vector(("DELETED", "DELETED"), ("DELETED", "DELETED"))
+      placeholderRows <- sql"SELECT COUNT(*) FROM NODEPOOL".as[Int].head.transaction
+    } yield placeholderRows shouldBe 1
 
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
 
-  "createAndPollApp" should "create the VM with the placeholder machine type when APP.machineType is NULL" in isolatedDbTest {
+  "createAndPollApp" should "create the VM with the app's machine type and store its host IP" in isolatedDbTest {
     val createdMachineTypes = scala.collection.mutable.ListBuffer.empty[String]
     val computeService = new FakeGoogleComputeService {
       override def createInstance(project: GoogleProject, zone: ZoneName, instance: Instance)(implicit
@@ -171,7 +170,7 @@ class GalaxyVmInterpreterSpec extends AnyFlatSpecLike with TestComponent with Le
       app <- IO(
         makeApp(1, CommonTestData.cloudContextGcp, disk = Some(disk))
           .copy(machineType = Some(MachineTypeName("n2-standard-8")))
-          .saveWithoutAppVmColumns(None)
+          .save()
       )
       _ <- interp.createAndPollApp(
         CreateAppParams(app.id, CommonTestData.project, app.appName, None, None)

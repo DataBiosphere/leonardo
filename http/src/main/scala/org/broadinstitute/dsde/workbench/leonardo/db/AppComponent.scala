@@ -4,7 +4,7 @@ package db
 import akka.http.scaladsl.model.StatusCodes
 import cats.data.Chain
 import cats.syntax.all._
-import org.broadinstitute.dsde.workbench.google2.{MachineTypeName, ZoneName}
+import org.broadinstitute.dsde.workbench.google2.MachineTypeName
 import org.broadinstitute.dsde.workbench.google2.KubernetesSerializableName.NamespaceName
 import org.broadinstitute.dsde.workbench.leonardo.SamResourceId.AppSamResourceId
 import org.broadinstitute.dsde.workbench.leonardo.db.DBIOInstances._
@@ -24,7 +24,7 @@ import java.time.Instant
 import scala.concurrent.ExecutionContext
 
 final case class AppRecord(id: AppId,
-                           // References the placeholder NODEPOOL row, see galaxyVmPlaceholderQuery
+                           // Only set for apps created with a NODEPOOL row
                            nodepoolId: Option[Long],
                            cloudContext: CloudContext,
                            appType: AppType,
@@ -278,21 +278,11 @@ object appQuery extends TableQuery(new AppTable(_)) {
         DBIO.failed(AppExistsException(existing.appName, app.workspaceId.toLeft(app.cloudContext), traceId))
       )
 
-      machineType <- app.machineType.fold[DBIO[MachineTypeName]](
-        DBIO.failed(new IllegalArgumentException(s"App ${app.appName.value} must be saved with a machine type"))
-      )(DBIO.successful)
-      nodepoolId <- galaxyVmPlaceholderQuery.save(
-        app.cloudContext,
-        app.appResources.disk.map(_.zone).getOrElse(defaultZone),
-        machineType,
-        app.auditInfo
-      )
-
       diskOpt = app.appResources.disk
 
       record = AppRecord(
         AppId(-1),
-        Some(nodepoolId),
+        None,
         app.cloudContext,
         app.appType,
         app.appName,
@@ -314,7 +304,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
         app.autodelete,
         app.autopilot,
         app.bucketNameToMount,
-        Some(machineType),
+        app.machineType,
         None
       )
       appId <- appQuery returning appQuery.map(_.id) += record
@@ -323,12 +313,8 @@ object appQuery extends TableQuery(new AppTable(_)) {
     } yield app.copy(id = appId, appResources = AppResources(namespaceName, diskOpt, services))
   }
 
-  // Also writes the placeholder cluster row, which Leo versions that predate APP.hostIp read
-  def updateHostIp(id: AppId, hostIp: IP)(implicit ec: ExecutionContext): DBIO[Int] =
-    for {
-      n <- getByIdQuery(id).map(_.hostIp).update(Some(hostIp))
-      _ <- galaxyVmPlaceholderQuery.setVmIp(id, hostIp)
-    } yield n
+  def updateHostIp(id: AppId, hostIp: IP): DBIO[Int] =
+    getByIdQuery(id).map(_.hostIp).update(Some(hostIp))
 
   def updateStatus(id: AppId, status: AppStatus): DBIO[Int] =
     getByIdQuery(id)
@@ -579,21 +565,20 @@ object appQuery extends TableQuery(new AppTable(_)) {
 
   private def joinFullApp(baseQuery: Query[AppTable, AppRecord, Seq], labelFilter: LabelMap) = {
     val query = for {
-      ((((((app, vm), label), service), disk), diskLabel), appError) <- baseQuery joinLeft
-        galaxyVmPlaceholderQuery.vmFieldsQuery on (_.nodepoolId === _._1) joinLeft
+      (((((app, label), service), disk), diskLabel), appError) <- baseQuery joinLeft
         labelQuery on { case (a, lbl) =>
-          lbl.resourceId.mapTo[AppId] === a._1.id && lbl.resourceType === LabelResourceType.app
+          lbl.resourceId.mapTo[AppId] === a.id && lbl.resourceType === LabelResourceType.app
         } joinLeft
-        serviceQuery on (_._1._1.id === _.appId) joinLeft
-        persistentDiskQuery.tableQuery on (_._1._1._1.diskId === _.id) joinLeft
+        serviceQuery on (_._1.id === _.appId) joinLeft
+        persistentDiskQuery.tableQuery on (_._1._1.diskId === _.id) joinLeft
         labelQuery on { case (a, lbl) =>
-          lbl.resourceId.mapTo[DiskId] === a._1._1._1._1.diskId && lbl.resourceType === LabelResourceType.persistentDisk
+          lbl.resourceId.mapTo[DiskId] === a._1._1._1.diskId && lbl.resourceType === LabelResourceType.persistentDisk
         } joinLeft
-        appErrorQuery on (_._1._1._1._1._1.id === _.appId)
-    } yield (app, vm.map(_._2), vm.flatMap(_._3), label, service, disk, diskLabel, appError)
+        appErrorQuery on (_._1._1._1._1.id === _.appId)
+    } yield (app, label, service, disk, diskLabel, appError)
 
     // apply label filter
-    query.filter { case (app, _, _, _, _, _, _, _) =>
+    query.filter { case (app, _, _, _, _, _) =>
       labelQuery
         .filter(lbl => lbl.resourceId.mapTo[AppId] === app.id && lbl.resourceType === LabelResourceType.app)
         .filter(lbl =>
@@ -608,8 +593,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
   private def aggregateJoinedApp(
     records: Seq[
       (AppRecord,
-       Option[MachineTypeName],
-       Option[IP],
        Option[LabelRecord],
        Option[ServiceRecord],
        Option[PersistentDiskRecord],
@@ -619,20 +602,7 @@ object appQuery extends TableQuery(new AppTable(_)) {
     ]
   ): Seq[App] = {
     val map = records.toList.foldMap {
-      case (record,
-            placeholderMachineType,
-            placeholderHostIp,
-            labelRecordOpt,
-            serviceRecord,
-            diskRecordOpt,
-            diskLabelOpt,
-            appErrorOpt
-          ) =>
-        // Apps created or installed by Leo versions that predate these APP columns only have them in the
-        // placeholder rows
-        val appRecord = record.copy(machineType = record.machineType.orElse(placeholderMachineType),
-                                    hostIp = record.hostIp.orElse(placeholderHostIp)
-        )
+      case (appRecord, labelRecordOpt, serviceRecord, diskRecordOpt, diskLabelOpt, appErrorOpt) =>
         val labelMap = labelRecordOpt.map(labelRecord => labelRecord.key -> Chain(labelRecord.value)).toMap
         val diskLabelMap = diskLabelOpt.map(labelRecord => labelRecord.key -> Chain(labelRecord.value)).toMap
         val diskMap = diskRecordOpt.fold[Map[PersistentDiskRecord, Map[String, Chain[String]]]](Map())(disk =>
@@ -657,9 +627,6 @@ object appQuery extends TableQuery(new AppTable(_)) {
       )
     }.toSeq
   }
-
-  // Zone of the placeholder rows for apps saved without a disk
-  private val defaultZone = ZoneName("us-central1-a")
 }
 
 case class SaveApp(app: App)
