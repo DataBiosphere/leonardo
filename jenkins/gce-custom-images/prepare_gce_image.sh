@@ -27,28 +27,19 @@ anvil_rstudio_bioconductor="us.gcr.io/broad-dsp-gcr-public/anvil-rstudio-r46:3.2
 cos_gpu_installer="gcr.io/cos-cloud/cos-gpu-installer:v2.7.5"
 google_cloud_toolbox="us.gcr.io/cos-cloud/toolbox:v20260310"
 
-# Compose v1 is vigorously obsolete, this is the last release from 2021
-# Old Docker clients can keep talking to new Docker daemons ≤28
-# COS 129 has Docker 27 so this is Fine For Now (tm)
+# COS has no Compose plugin, so the init scripts run Compose from the official Docker CLI image.
+# The digest pins the bundled Compose version (v5.8.0), because Docker rebuilds the tag with newer Compose releases.
+# Keep it in sync with gce-init.sh, startup.sh and shutdown.sh.
 #
-# https://hub.docker.com/r/docker/compose
-# https://docs.docker.com/engine/release-notes/29/#breaking-changes
-docker_composer="docker/compose:1.29.2"
-
-# More 2021 abandonware. COS ships docker-credential-gcr but containerized compose can't see it.
-# Used for private user-provided images (do we still need to support that feature?)
-# Can we pre-pull images on the host for compose to find?
-#
-# https://hub.docker.com/r/cryptopants/docker-compose-gcr
-# https://docs.cloud.google.com/container-optimized-os/docs/how-to/run-container-instance#accessing_private_images_in_or
-docker_composer_with_auth="cryptopants/docker-compose-gcr"
+# https://hub.docker.com/_/docker
+docker_composer="docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25"
 
 # If you change this you must also change Leo reference.conf!
 cryptomining_detector="us.gcr.io/broad-dsp-gcr-public/cryptomining-detector:0.0.2"
 
 # This array determines which of the above images are baked into the custom image
 # the entry must match the var name above, which must correspond to a valid docker URI
-docker_image_var_names="welder_server terra_base terra_jupyter_python terra_jupyter_r terra_jupyter_bioconductor terra_jupyter_gatk openidc_proxy anvil_rstudio_bioconductor cryptomining_detector cos_gpu_installer google_cloud_toolbox docker_composer docker_composer_with_auth"
+docker_image_var_names="welder_server terra_base terra_jupyter_python terra_jupyter_r terra_jupyter_bioconductor terra_jupyter_gatk openidc_proxy anvil_rstudio_bioconductor cryptomining_detector cos_gpu_installer google_cloud_toolbox docker_composer"
 
 #
 # Functions
