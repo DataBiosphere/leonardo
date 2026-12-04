@@ -220,7 +220,12 @@ START_TIME=$(date +%s)
 STEP_TIMINGS=($(date +%s))
 
 
-DOCKER_COMPOSE="docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var docker/compose:1.29.2"
+# COS has no Compose plugin and mounts writable paths noexec, so Compose runs from the official Docker CLI image.
+# The digest pins the bundled Compose version, because Docker rebuilds the tag with newer Compose releases.
+DOCKER_COMPOSE_IMAGE="docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25"
+# Holds registry credentials for the private image pull fallback; removed after that pull.
+DOCKER_AUTH_CONFIG_DIRECTORY='/var/docker-auth-config'
+DOCKER_COMPOSE="docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var ${DOCKER_COMPOSE_IMAGE} compose"
 
 mkdir -p ${WORK_DIRECTORY}
 mkdir -p ${CERT_DIRECTORY}
@@ -314,9 +319,9 @@ STEP_TIMINGS+=($(date +%s))
 
 log 'Starting up the Jupyter...'
 
-# Run docker-compose for each specified compose file.
-# Note the `docker-compose pull` is retried to avoid intermittent network errors, but
-# `docker-compose up` is not retried since if that fails, something is probably broken
+# Run docker compose for each specified compose file.
+# Note the `docker compose pull` is retried to avoid intermittent network errors, but
+# `docker compose up` is not retried since if that fails, something is probably broken
 # and wouldn't be remedied by retrying
 COMPOSE_FILES=(-f ${DOCKER_COMPOSE_FILES_DIRECTORY}/`basename ${PROXY_DOCKER_COMPOSE}`)
 cat ${DOCKER_COMPOSE_FILES_DIRECTORY}/`basename ${PROXY_DOCKER_COMPOSE}`
@@ -385,11 +390,24 @@ ${DOCKER_COMPOSE} --env-file=/var/variables.env "${COMPOSE_FILES[@]}" config
 # Docker Pull
 log 'Pulling docker images...'
 if ! retry 5 ${DOCKER_COMPOSE} --env-file=/var/variables.env "${COMPOSE_FILES[@]}" pull &> /var/docker_pull_output.txt; then
-    # if coming from a private repo on GCR, need to use credentials supplied in cryptopants/docker-compose-gcr
-    # (see https://hub.docker.com/r/cryptopants/docker-compose-gcr)
-    log 'Docker pull failed. Private image, trying with cryptopants/docker-compose-gcr...'
-    DOCKER_COMPOSE="docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var -w=/var cryptopants/docker-compose-gcr"
-    retry 5 ${DOCKER_COMPOSE} --env-file=/var/variables.env "${COMPOSE_FILES[@]}" pull &> /var/docker_pull_output.txt;
+    # A private image needs credentials. Log in to its Google registry with the VM service account token.
+    # The token goes through a pipe so that `set -x` does not write it to the log.
+    log 'Docker pull failed. Private image, trying with the VM service account credentials...'
+    mkdir -p ${DOCKER_AUTH_CONFIG_DIRECTORY}
+    for IMAGE in ${PROXY_DOCKER_IMAGE} ${WELDER_DOCKER_IMAGE} ${JUPYTER_DOCKER_IMAGE} ${RSTUDIO_DOCKER_IMAGE}; do
+      REGISTRY=${IMAGE%%/*}
+      if [[ "${REGISTRY}" == *gcr.io || "${REGISTRY}" == *-docker.pkg.dev ]]; then
+        ${GCLOUD_CMD} auth print-access-token | docker run -i --rm -v /var:/var -e DOCKER_CONFIG=${DOCKER_AUTH_CONFIG_DIRECTORY} \
+          ${DOCKER_COMPOSE_IMAGE} login -u oauth2accesstoken --password-stdin "${REGISTRY}"
+      fi
+    done
+    PULL_EXIT_CODE=0
+    retry 5 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /var:/var -e DOCKER_CONFIG=${DOCKER_AUTH_CONFIG_DIRECTORY} \
+      ${DOCKER_COMPOSE_IMAGE} compose --env-file=/var/variables.env "${COMPOSE_FILES[@]}" pull &> /var/docker_pull_output.txt || PULL_EXIT_CODE=$?
+    rm -rf ${DOCKER_AUTH_CONFIG_DIRECTORY}
+    if [ $PULL_EXIT_CODE -ne 0 ]; then
+      exit $PULL_EXIT_CODE
+    fi
 fi
 
 # This needs to happen before we start up containers because the jupyter user needs to be the owner of the PD
@@ -400,7 +418,7 @@ ${DOCKER_COMPOSE} --env-file=/var/variables.env "${COMPOSE_FILES[@]}" up -d
 
 # Start up crypto detector, if enabled.
 # This should be started after other containers.
-# Use `docker run` instead of docker-compose so we can link it to the Jupyter/RStudio container's network.
+# Use `docker run` instead of docker compose so we can link it to the Jupyter/RStudio container's network.
 # See https://github.com/broadinstitute/terra-cryptomining-security-alerts/tree/master/v2
 if [ ! -z "$CRYPTO_DETECTOR_DOCKER_IMAGE" ] ; then
   docker run --name=${CRYPTO_DETECTOR_SERVER_NAME} --rm -d \
