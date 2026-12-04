@@ -58,7 +58,7 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
 
   it should "backfill the app cloud context from the placeholder cluster row" in isolatedDbTest {
     val savedCloudContext = makeCloudContext(1)
-    val savedApp = makeApp(1, savedCloudContext).save()
+    val savedApp = makeApp(1, savedCloudContext).saveOldStyle(None)
     dbFutureValue(
       appQuery
         .getByIdQuery(savedApp.id)
@@ -177,31 +177,56 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     getDeletedApp.get.auditInfo.dateAccessed should not be dateAccessed
   }
 
-  it should "fail to save an app without a machine type" in isolatedDbTest {
-    an[IllegalArgumentException] shouldBe thrownBy {
-      makeApp(1).copy(machineType = None).save()
-    }
-  }
-
-  it should "store the VM machine type and IP in the placeholder rows" in isolatedDbTest {
+  it should "store the VM machine type and host IP on APP and in the placeholder rows" in isolatedDbTest {
     val savedApp = makeApp(1).copy(machineType = Some(MachineTypeName("n2-standard-8"))).save()
+    dbFutureValue(appQuery.getByIdQuery(savedApp.id).map(_.machineType).result.head) shouldBe Some(
+      MachineTypeName("n2-standard-8")
+    )
+    dbFutureValue(sql"""SELECT np.machineType FROM APP a JOIN NODEPOOL np ON a.nodepoolId = np.id
+                        WHERE a.id = ${savedApp.id.id}""".as[String].head) shouldBe "n2-standard-8"
+
     val getApp = dbFutureValue(appQuery.getActiveFullAppByName(savedApp.cloudContext, savedApp.appName)).get
     getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
     getApp.hostIp shouldBe None
 
-    dbFutureValue(galaxyVmPlaceholderQuery.setVmIp(savedApp.id, IP("1.2.3.4"))) shouldBe 1
+    dbFutureValue(appQuery.updateHostIp(savedApp.id, IP("1.2.3.4"))) shouldBe 1
     dbFutureValue(appQuery.getActiveFullAppByName(savedApp.cloudContext, savedApp.appName)).get.hostIp shouldBe Some(
       IP("1.2.3.4")
     )
+    dbFutureValue(appQuery.getByIdQuery(savedApp.id).map(_.hostIp).result.head) shouldBe Some(IP("1.2.3.4"))
+    dbFutureValue(sql"""SELECT kc.loadBalancerIp FROM APP a
+                        JOIN NODEPOOL np ON a.nodepoolId = np.id
+                        JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
+                        WHERE a.id = ${savedApp.id.id}""".as[String].head) shouldBe "1.2.3.4"
+  }
 
-    dbFutureValue(galaxyVmPlaceholderQuery.markDeleted(savedApp.id, Instant.now))
-    val statuses = dbFutureValue(sql"""
-      SELECT np.status, kc.status FROM APP a
-      JOIN NODEPOOL np ON a.nodepoolId = np.id
-      JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
-      WHERE a.id = ${savedApp.id.id}
-    """.as[(String, String)])
-    statuses shouldBe Vector(("DELETED", "DELETED"))
+  it should "read the machine type and host IP from the placeholder rows when the APP columns are NULL" in isolatedDbTest {
+    val app = makeApp(1)
+      .copy(machineType = Some(MachineTypeName("n2-standard-8")))
+      .saveWithoutAppVmColumns(Some(IP("5.6.7.8")))
+    dbFutureValue(appQuery.getByIdQuery(app.id).map(a => (a.machineType, a.hostIp)).result.head) shouldBe ((None, None))
+
+    val getApp = dbFutureValue(appQuery.getActiveFullAppByName(app.cloudContext, app.appName)).get
+    getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
+    getApp.hostIp shouldBe Some(IP("5.6.7.8"))
+    dbFutureValue(appQuery.listFullApps(Some(app.cloudContext))).map(a => (a.machineType, a.hostIp)) shouldBe List(
+      (Some(MachineTypeName("n2-standard-8")), Some(IP("5.6.7.8")))
+    )
+  }
+
+  it should "read the backfilled machine type and host IP of an app saved with placeholder rows" in isolatedDbTest {
+    val oldApp = makeApp(1).copy(machineType = Some(MachineTypeName("n2-standard-8"))).saveOldStyle(Some(IP("5.6.7.8")))
+    dbFutureValue(appQuery.getByIdQuery(oldApp.id).map(_.nodepoolId).result.head) shouldBe defined
+
+    val getApp = dbFutureValue(appQuery.getActiveFullAppByName(oldApp.cloudContext, oldApp.appName)).get
+    getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
+    getApp.hostIp shouldBe Some(IP("5.6.7.8"))
+
+    dbFutureValue(appQuery.markAsDeleted(oldApp.id, Instant.now())) shouldBe 1
+    dbFutureValue(appQuery.getActiveFullAppByName(oldApp.cloudContext, oldApp.appName)) shouldBe None
+    dbFutureValue(appQuery.getFullAppById(oldApp.cloudContext, oldApp.id)).map(_.status) shouldBe Some(
+      AppStatus.Deleted
+    )
   }
 
   it should "enforce uniqueness on (name, cloudContext) for v1 apps" in isolatedDbTest {

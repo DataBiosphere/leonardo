@@ -16,6 +16,7 @@ import org.broadinstitute.dsde.workbench.leonardo.{
   RuntimeConfig,
   RuntimeName
 }
+import org.broadinstitute.dsde.workbench.model.IP
 import org.broadinstitute.dsde.workbench.model.google.ServiceAccountKeyId
 import org.scalatest.concurrent.ScalaFutures
 import org.scalatest.time.{Seconds, Span}
@@ -183,6 +184,34 @@ trait TestComponent extends LeonardoTestSuite with ScalaFutures with GcsPathUtil
   }
 
   implicit class AppExtension(a: App) {
+
+    /**
+     * Saves the app the way Leo versions that predate APP.hostIp and APP.machineType did: the VM IP and machine type
+     * are only in the placeholder KUBERNETES_CLUSTER and NODEPOOL rows.
+     */
+    def saveWithoutAppVmColumns(hostIp: Option[IP]): App = {
+      val saved = save()
+      dbFutureValue {
+        for {
+          _ <- hostIp.fold[DBIO[Int]](DBIO.successful(0))(ip => galaxyVmPlaceholderQuery.setVmIp(saved.id, ip))
+          _ <- sqlu"UPDATE APP SET machineType = NULL, hostIp = NULL WHERE id = ${saved.id.id}"
+        } yield ()
+      }
+      saved.copy(hostIp = hostIp)
+    }
+
+    /** Like saveWithoutAppVmColumns, then backfilled like the 20261201 changeset. */
+    def saveOldStyle(hostIp: Option[IP]): App = {
+      val saved = saveWithoutAppVmColumns(hostIp)
+      // Same statement as the lbaldo_20261201_backfill_app_host_ip_machine_type changeset
+      dbFutureValue(sqlu"""UPDATE APP a
+                           JOIN NODEPOOL np ON a.nodepoolId = np.id
+                           JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
+                           SET a.hostIp = kc.loadBalancerIp, a.machineType = np.machineType
+                           WHERE a.machineType IS NULL""")
+      saved
+    }
+
     def save(): App =
       dbFutureValue {
         appQuery.save(
