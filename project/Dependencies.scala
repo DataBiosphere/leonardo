@@ -13,11 +13,11 @@ object Dependencies {
   val bouncyCastleV = "1.87"
   val monocleV = "3.2.0"
 
-  private val workbenchLibsHash = "242a83f"
+  private val workbenchLibsHash = "2a3fbff"
   val serviceTestV = s"6.2-$workbenchLibsHash"
   val workbenchModelV = s"0.21-$workbenchLibsHash"
   val workbenchGoogleV = s"0.36-$workbenchLibsHash"
-  val workbenchGoogle2V = s"0.44-$workbenchLibsHash"
+  val workbenchGoogle2V = s"1.1-$workbenchLibsHash"
   val workbenchOpenTelemetryV = s"0.10-$workbenchLibsHash"
   val workbenchOauth2V = s"0.12-$workbenchLibsHash"
 
@@ -113,6 +113,15 @@ object Dependencies {
   val bcutil: ModuleID  = "org.bouncycastle" % "bcutil-jdk18on" % bouncyCastleV
   val okHttp =            "com.squareup.okhttp3"  % "okhttp"            % "4.12.0"
 
+  // Pinned at the versions previously resolved through workbench-google2's Kubernetes client,
+  // so its removal does not downgrade them. commons-lang3 3.16+ is needed for RandomStringUtils.secureStrong().
+  val commonsLang3: ModuleID =        "org.apache.commons"  % "commons-lang3"           % "3.17.0"
+  val commonsCollections4: ModuleID = "org.apache.commons"  % "commons-collections4"    % "4.5.0"
+  val protobufJava: ModuleID =        "com.google.protobuf" % "protobuf-java"           % "4.31.0"
+  val snakeyaml: ModuleID =           "org.yaml"            % "snakeyaml"               % "2.4"
+  val jakartaAnnotationApi: ModuleID = "jakarta.annotation" % "jakarta.annotation-api"  % "3.0.0"
+  val swaggerAnnotations: ModuleID =  "io.swagger"          % "swagger-annotations"     % "1.6.16"
+
   val samV = "v0.0.448"
 
   def excludeJakartaActivationApi = ExclusionRule("jakarta.activation", "jakarta.activation-api")
@@ -144,7 +153,13 @@ object Dependencies {
     http4sDsl,
     scalaTestScalaCheck,
     logbackClassic,
-    sam
+    sam,
+    commonsLang3,
+    commonsCollections4,
+    protobufJava,
+    snakeyaml,
+    jakartaAnnotationApi,
+    swaggerAnnotations
   )
 
   val httpDependencies = Seq(
