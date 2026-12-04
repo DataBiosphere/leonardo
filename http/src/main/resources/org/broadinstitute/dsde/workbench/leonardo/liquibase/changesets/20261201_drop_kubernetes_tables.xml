@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog logicalFilePath="leonardo" xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd">
+    <changeSet logicalFilePath="leonardo" author="lbaldo" id="lbaldo_20261201_drop_kubernetes_tables">
+        <!-- APP.nodepoolId stays: Leo still maps the column and writes NULL to it. -->
+        <dropForeignKeyConstraint baseTableName="APP" constraintName="FK_APP_NODEPOOL_ID"/>
+        <dropForeignKeyConstraint baseTableName="NODEPOOL" constraintName="FK_NODEPOOL_CLUSTER_ID"/>
+        <dropTable tableName="NODEPOOL"/>
+        <dropTable tableName="KUBERNETES_CLUSTER"/>
+    </changeSet>
+</databaseChangeLog>

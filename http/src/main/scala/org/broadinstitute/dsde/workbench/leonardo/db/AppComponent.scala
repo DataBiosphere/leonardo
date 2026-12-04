@@ -24,7 +24,7 @@ import java.time.Instant
 import scala.concurrent.ExecutionContext
 
 final case class AppRecord(id: AppId,
-                           // Only set for apps created with a NODEPOOL row
+                           // Not a foreign key; only apps created before the NODEPOOL table was dropped have a value
                            nodepoolId: Option[Long],
                            cloudContext: CloudContext,
                            appType: AppType,
