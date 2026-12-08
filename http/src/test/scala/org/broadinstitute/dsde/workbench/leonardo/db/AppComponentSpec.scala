@@ -177,13 +177,11 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     getDeletedApp.get.auditInfo.dateAccessed should not be dateAccessed
   }
 
-  it should "store the VM machine type and host IP on APP and in the placeholder rows" in isolatedDbTest {
+  it should "store the VM machine type and host IP on APP without a nodepool" in isolatedDbTest {
     val savedApp = makeApp(1).copy(machineType = Some(MachineTypeName("n2-standard-8"))).save()
-    dbFutureValue(appQuery.getByIdQuery(savedApp.id).map(_.machineType).result.head) shouldBe Some(
-      MachineTypeName("n2-standard-8")
-    )
-    dbFutureValue(sql"""SELECT np.machineType FROM APP a JOIN NODEPOOL np ON a.nodepoolId = np.id
-                        WHERE a.id = ${savedApp.id.id}""".as[String].head) shouldBe "n2-standard-8"
+    dbFutureValue(appQuery.getByIdQuery(savedApp.id).map(_.nodepoolId).result.head) shouldBe None
+    dbFutureValue(sql"SELECT COUNT(*) FROM NODEPOOL".as[Int].head) shouldBe 0
+    dbFutureValue(sql"SELECT COUNT(*) FROM KUBERNETES_CLUSTER".as[Int].head) shouldBe 0
 
     val getApp = dbFutureValue(appQuery.getActiveFullAppByName(savedApp.cloudContext, savedApp.appName)).get
     getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
@@ -192,25 +190,6 @@ class AppComponentSpec extends AnyFlatSpecLike with TestComponent {
     dbFutureValue(appQuery.updateHostIp(savedApp.id, IP("1.2.3.4"))) shouldBe 1
     dbFutureValue(appQuery.getActiveFullAppByName(savedApp.cloudContext, savedApp.appName)).get.hostIp shouldBe Some(
       IP("1.2.3.4")
-    )
-    dbFutureValue(appQuery.getByIdQuery(savedApp.id).map(_.hostIp).result.head) shouldBe Some(IP("1.2.3.4"))
-    dbFutureValue(sql"""SELECT kc.loadBalancerIp FROM APP a
-                        JOIN NODEPOOL np ON a.nodepoolId = np.id
-                        JOIN KUBERNETES_CLUSTER kc ON np.clusterId = kc.id
-                        WHERE a.id = ${savedApp.id.id}""".as[String].head) shouldBe "1.2.3.4"
-  }
-
-  it should "read the machine type and host IP from the placeholder rows when the APP columns are NULL" in isolatedDbTest {
-    val app = makeApp(1)
-      .copy(machineType = Some(MachineTypeName("n2-standard-8")))
-      .saveWithoutAppVmColumns(Some(IP("5.6.7.8")))
-    dbFutureValue(appQuery.getByIdQuery(app.id).map(a => (a.machineType, a.hostIp)).result.head) shouldBe ((None, None))
-
-    val getApp = dbFutureValue(appQuery.getActiveFullAppByName(app.cloudContext, app.appName)).get
-    getApp.machineType shouldBe Some(MachineTypeName("n2-standard-8"))
-    getApp.hostIp shouldBe Some(IP("5.6.7.8"))
-    dbFutureValue(appQuery.listFullApps(Some(app.cloudContext))).map(a => (a.machineType, a.hostIp)) shouldBe List(
-      (Some(MachineTypeName("n2-standard-8")), Some(IP("5.6.7.8")))
     )
   }
 

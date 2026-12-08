@@ -118,7 +118,6 @@ object DataAccess {
       TableQuery[AppErrorTable].delete andThen
       TableQuery[AppUsageTable].delete andThen
       TableQuery[AppTable].delete andThen
-      galaxyVmPlaceholderQuery.deleteAll andThen
       persistentDiskQuery.tableQuery.delete
 
   def sqlDBStatus() =

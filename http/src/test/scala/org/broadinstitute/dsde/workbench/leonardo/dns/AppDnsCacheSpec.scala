@@ -62,22 +62,6 @@ class AppDnsCacheSpec extends AnyFlatSpecLike with TestComponent {
     )
   }
 
-  it should "return the placeholder host IP of an app whose APP.hostIp is NULL" in isolatedDbTest {
-    val app = makeApp(1, makeCloudContext(1)).saveWithoutAppVmColumns(Some(IP("9.9.9.9")))
-    val key = AppDnsCacheKey(app.cloudContext, app.appName)
-    val host = appProxyHost(app.cloudContext, app.appName, proxyConfig.proxyDomain)
-
-    makeCache.getHostStatus(key).unsafeRunSync()(cats.effect.unsafe.IORuntime.global) shouldBe HostReady(
-      host,
-      "",
-      CloudProvider.Gcp,
-      useHttp = true
-    )
-    hostToIpMapping.get.unsafeRunSync()(cats.effect.unsafe.IORuntime.global).get(host.address) shouldBe Some(
-      IP("9.9.9.9")
-    )
-  }
-
   it should "not find a deleted app" in isolatedDbTest {
     val app = makeApp(1, makeCloudContext(1)).saveOldStyle(Some(IP("5.6.7.8")))
     appQuery
