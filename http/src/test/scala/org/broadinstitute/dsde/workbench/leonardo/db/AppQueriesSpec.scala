@@ -99,17 +99,22 @@ class AppQueriesSpec extends AnyFlatSpecLike with TestComponent {
     listAppsWithoutDeleted.head shouldEqual app2
   }
 
-  it should "list and get apps saved with and without placeholder rows" in isolatedDbTest {
+  it should "list and get apps with and without a host IP" in isolatedDbTest {
     val cloudContext1 = makeCloudContext(1)
     val workspaceId = WorkspaceId(UUID.randomUUID())
-    val oldApp = makeApp(1, cloudContext1, workspaceId = workspaceId).saveOldStyle(Some(IP("5.6.7.8")))
-    val newApp = makeApp(2, cloudContext1, workspaceId = workspaceId).save()
+    val savedApp = makeApp(1, cloudContext1, workspaceId = workspaceId).save()
+    dbFutureValue(appQuery.updateHostIp(savedApp.id, IP("5.6.7.8"))) shouldBe 1
+    val installedApp = savedApp.copy(hostIp = Some(IP("5.6.7.8")))
+    val notInstalledApp = makeApp(2, cloudContext1, workspaceId = workspaceId).save()
 
-    dbFutureValue(appQuery.listFullApps(Some(cloudContext1))).sortBy(_.id.id) shouldEqual List(oldApp, newApp)
-    dbFutureValue(appQuery.listFullAppsByWorkspaceId(Some(workspaceId))).sortBy(_.id.id) shouldEqual List(oldApp,
-                                                                                                          newApp
+    dbFutureValue(appQuery.listFullApps(Some(cloudContext1))).sortBy(_.id.id) shouldEqual List(installedApp,
+                                                                                               notInstalledApp
     )
-    List(oldApp, newApp).foreach { app =>
+    dbFutureValue(appQuery.listFullAppsByWorkspaceId(Some(workspaceId))).sortBy(_.id.id) shouldEqual List(
+      installedApp,
+      notInstalledApp
+    )
+    List(installedApp, notInstalledApp).foreach { app =>
       dbFutureValue(appQuery.getActiveFullAppByName(cloudContext1, app.appName)) shouldEqual Some(app)
       dbFutureValue(appQuery.getFullAppById(cloudContext1, app.id)) shouldEqual Some(app)
       dbFutureValue(appQuery.getActiveFullAppByWorkspaceIdAndAppName(workspaceId, app.appName)) shouldEqual Some(app)

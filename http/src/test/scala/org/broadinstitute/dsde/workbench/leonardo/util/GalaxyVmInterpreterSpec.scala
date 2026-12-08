@@ -8,7 +8,6 @@ import com.google.cloud.compute.v1.{AccessConfig, Instance, NetworkInterface, Op
 import org.broadinstitute.dsde.workbench.google2.{MachineTypeName, ZoneName}
 import org.broadinstitute.dsde.workbench.model.TraceId
 import org.broadinstitute.dsde.workbench.util2.InstanceName
-import cats.syntax.all._
 import org.broadinstitute.dsde.workbench.google.mock.MockGoogleIamDAO
 import org.broadinstitute.dsde.workbench.google2.mock.{FakeGoogleComputeService, FakeGoogleResourceService}
 import org.broadinstitute.dsde.workbench.leonardo.AppTestData.{makeApp, makeCloudContext}
@@ -16,7 +15,6 @@ import org.broadinstitute.dsde.workbench.leonardo.TestUtils.appContext
 import org.broadinstitute.dsde.workbench.leonardo.config.Config
 import org.broadinstitute.dsde.workbench.leonardo.dao.MockAppDAO
 import org.broadinstitute.dsde.workbench.leonardo.db.{appQuery, TestComponent}
-import org.broadinstitute.dsde.workbench.leonardo.db.LeoProfile.api._
 import org.broadinstitute.dsde.workbench.leonardo.http.dbioToIO
 import org.broadinstitute.dsde.workbench.model.IP
 import org.broadinstitute.dsde.workbench.model.google.GoogleProject
@@ -116,17 +114,14 @@ class GalaxyVmInterpreterSpec extends AnyFlatSpecLike with TestComponent with Le
     parseCert(cert1).getPublicKey should not be parseCert(cert2).getPublicKey
   }
 
-  "deleteAndPollApp" should "delete apps saved with and without placeholder rows" in isolatedDbTest {
+  "deleteAndPollApp" should "delete the VM of an app and keep the app record" in isolatedDbTest {
     val res = for {
-      newApp <- IO(makeApp(1, makeCloudContext(1), appType = AppType.Galaxy).save())
-      oldApp <- IO(makeApp(2, makeCloudContext(1), appType = AppType.Galaxy).saveOldStyle(Some(IP("5.6.7.8"))))
-      _ <- List(newApp, oldApp).traverse { app =>
-        galaxyVmInterp.deleteAndPollApp(
-          DeleteAppParams(app.id, GoogleProject(app.cloudContext.asString), app.appName, false)
-        )
-      }
-      placeholderRows <- sql"SELECT COUNT(*) FROM NODEPOOL".as[Int].head.transaction
-    } yield placeholderRows shouldBe 1
+      app <- IO(makeApp(1, makeCloudContext(1), appType = AppType.Galaxy).save())
+      _ <- galaxyVmInterp.deleteAndPollApp(
+        DeleteAppParams(app.id, GoogleProject(app.cloudContext.asString), app.appName, false)
+      )
+      appAfter <- appQuery.getFullAppById(app.cloudContext, app.id).transaction
+    } yield appAfter.map(_.status) shouldBe Some(app.status)
 
     res.unsafeRunSync()(cats.effect.unsafe.IORuntime.global)
   }
